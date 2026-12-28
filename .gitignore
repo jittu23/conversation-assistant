@@ -1,0 +1,33 @@
+# Credentials
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Virtual environments
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Private documents and audio
+recordings/
+uploads/
+resumes/
+*.wav
+*.mp3
+*.pdf
+*.docx
+
+# Backups and logs
+*.bak
+*.log
+*.zip
+
+# IDE
+.vscode/
+.idea/*.tar
+*.gz
