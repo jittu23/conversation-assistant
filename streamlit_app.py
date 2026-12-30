@@ -1,6 +1,6 @@
 """Compact local Streamlit UI for authorized conversational assistance.
 
-Uses the existing Phase 15 LiveSession and context pipeline unchanged.
+Separate answer and transcript workspaces; same local session and audio capture.
 """
 import hashlib
 from html import escape
@@ -10,6 +10,10 @@ import streamlit as st
 from app.core.live_session import LiveSession
 from app.core.document_loader import extract_document, MAX_FILE_BYTES
 from app.core.session_profile import SessionProfile, MAX_CONTEXT_CHARS
+from app.core.speech_vocabulary import suggest_terms, validate_terms, MAX_TERMS, MAX_TERM_BYTES
+from app.core.knowledge_index import (
+    KnowledgeDocument, KnowledgeIndex, MAX_DOCUMENTS, MAX_CORPUS_CHARS,
+)
 
 st.set_page_config(
     page_title="Conversation Assistant",
@@ -94,10 +98,12 @@ st.markdown(
         border-top: 4px solid var(--ca-indigo);
         border-radius: 14px;
         box-shadow: 0 5px 18px rgba(60, 74, 125, 0.07);
+        min-height: 300px;
     }
     .st-key-answer_panel [data-testid="stMarkdownContainer"] {
         color: var(--ca-ink);
-        line-height: 1.65;
+        font-size: 1.08rem;
+        line-height: 1.72;
     }
     .st-key-answer_panel [data-testid="stText"],
     .st-key-live_transcript_panel [data-testid="stText"] {
@@ -224,6 +230,7 @@ STT_SOURCE = {
     "nova_interim": "Nova-3 provisional",
     "flux": "Flux",
     "typed": "Typed",
+    "merged": "Joined speech fragments",
 }
 
 
@@ -303,37 +310,251 @@ def context_document(label, prefix, active):
     return text, uploaded is None or loaded
 
 
-def show_answer(turn):
-    # The recognized question is plain text. Markdown is used only for the
-    # generated answer, with Streamlit's default HTML escaping intact.
-    st.caption("Question")
-    st.text(turn["transcript"])
-    st.divider()
+def knowledge_setup(active):
+    """Explicit index build, never during a live session or fragment refresh."""
+    state = st.session_state
+    uploaded = st.file_uploader(
+        "Knowledge documents", type=["pdf", "docx", "txt"],
+        accept_multiple_files=True, key="knowledge_uploads", disabled=active,
+        help=f"Up to {MAX_DOCUMENTS} files, 5 MB each. Use permitted documents without confidential details.",
+    ) or []
+    pasted = st.text_area(
+        "Knowledge notes (optional)", key="knowledge_paste",
+        height=100, max_chars=MAX_CORPUS_CHARS, disabled=active,
+        placeholder="Technical notes, architecture, documentation…",
+    ).strip()
+    semantic = st.checkbox(
+        "Enable semantic search (local embeddings)", key="knowledge_semantic",
+        disabled=active, help="Optional: install fastembed first. Model weights download at index build time.",
+    )
+    index = state.get("_knowledge_index")
+    if active:
+        if index:
+            st.caption(f"{index.document_count} documents · {len(index.chunks)} chunks · {index.mode}")
+        return index, True
 
-    outcome = turn["outcome"]
-    if outcome == "answered":
-        st.markdown(turn["response"] or "")
-        if turn.get("latency_ms") is not None:
-            st.caption(f"Response time: {turn['latency_ms'] / 1000:.2f} s (estimated)")
-        elif turn.get("request_elapsed_ms") is not None:
-            st.caption(f"Response time: {turn['request_elapsed_ms'] / 1000:.2f} s")
-    elif outcome in ("queued", "thinking"):
-        st.info(OUTCOME[outcome])
-    elif outcome in ("skipped", "cancelled"):
-        st.caption(OUTCOME[outcome])
+    if not uploaded and not pasted:
+        state.pop("_knowledge_index", None)
+        state.pop("_knowledge_signature", None)
+        state.pop("_knowledge_error", None)
+        state.pop("_knowledge_draft", None)
+        st.caption("No knowledge documents added.")
+        return None, True
+
+    if len(uploaded) + bool(pasted) > MAX_DOCUMENTS or any(
+        f.size > MAX_FILE_BYTES for f in uploaded
+    ):
+        state.pop("_knowledge_index", None)
+        state.pop("_knowledge_signature", None)
+        st.error(f"Use up to {MAX_DOCUMENTS} sources (including pasted notes), 5 MB per file.")
+        return None, False
+
+    raw_files = [(f.name, f.getvalue()) for f in uploaded]
+    signature = (
+        tuple((name, hashlib.sha256(raw).hexdigest()) for name, raw in raw_files),
+        hashlib.sha256(pasted.encode("utf-8")).hexdigest(),
+        semantic,
+    )
+    if state.get("_knowledge_signature") != signature:
+        state.pop("_knowledge_index", None)
+        # Keep the current draft signature separately from a successfully built index.
+        if state.get("_knowledge_draft") != signature:
+            state.pop("_knowledge_error", None)
+            state["_knowledge_draft"] = signature
+            state["conversation_consent"] = False
+        index = None
+
+    if st.button("Build knowledge index", key="build_knowledge", use_container_width=True):
+        state.pop("_knowledge_index", None)
+        state.pop("_knowledge_signature", None)
+        state.pop("_knowledge_error", None)
+        index = None
+        try:
+            with st.spinner("Extracting and indexing documents locally…"):
+                documents = []
+                total = len(pasted)
+                for name, raw in raw_files:
+                    content = extract_document(name, raw)
+                    total += len(content)
+                    if total > MAX_CORPUS_CHARS:
+                        raise ValueError(f"Combined knowledge text exceeds {MAX_CORPUS_CHARS:,} characters.")
+                    documents.append(KnowledgeDocument(name, content))
+                if pasted:
+                    documents.append(KnowledgeDocument("Pasted notes", pasted))
+                index = KnowledgeIndex(documents, semantic=semantic)
+            state["_knowledge_index"] = index
+            state["_knowledge_signature"] = signature
+        except ImportError:
+            state["_knowledge_error"] = (
+                "Missing optional dependency. For semantic search install fastembed, "
+                "or turn semantic search off. PDF/DOCX extraction needs pypdf/python-docx."
+            )
+        except ValueError as exc:
+            state["_knowledge_error"] = str(exc)
+        except Exception:
+            state["_knowledge_error"] = (
+                "Could not build the index. Check the file types or network access "
+                "for the first embedding-model download. Try without semantic search."
+            )
+
+    if index is not None:
+        st.success(f"Ready · {index.document_count} documents · {len(index.chunks)} chunks")
+        st.caption("Hybrid search" if index.mode == "hybrid" else "Keyword search (BM25)")
+        st.caption(f"{index.total_chars:,} characters indexed in memory.")
+        st.caption("Only retrieved excerpts, not the full knowledge base, are sent to the LLM.")
+        return index, True
+
+    if state.get("_knowledge_error"):
+        st.error(state["_knowledge_error"])
     else:
-        st.warning("Couldn't generate an answer. Ask or correct the question.")
+        st.info("Build the index before starting, or remove the knowledge documents.")
+    return None, False
 
-    # Diagnostics are available on demand rather than above the answer.
+
+def vocabulary_setup(profile, index, active):
+    state = st.session_state
+    enabled = st.checkbox(
+        "Use speech vocabulary hints", key="vocabulary_enabled", disabled=active,
+        help="Suggest recognition hints from the current reference documents. Review before sending to Deepgram.",
+    )
+    if not enabled:
+        if not active and state.pop("_approved_vocab_signature", None) is not None:
+            state["conversation_consent"] = False
+        return (), True
+    # Rebuild only when inputs change or the user requests regeneration.
+    # The actual approved list is editable, never silently expanded while live.
+    source = (profile, index)
+    refresh = st.button(
+        "Regenerate suggestions", key="refresh_vocabulary", disabled=active,
+    )
+    if not active and (refresh or state.get("_vocabulary_source") != source):
+        state["_vocabulary_source"] = source
+        state["vocabulary_text"] = "\n".join(suggest_terms(profile, index))
+        state["conversation_consent"] = False
+    text = st.text_area(
+        "Review terms sent to Deepgram (one per line)",
+        key="vocabulary_text", height=150, max_chars=2000, disabled=active,
+        placeholder="Orchid AI Platform\nRedis\nLangGraph",
+    )
+    st.caption(f"Up to {MAX_TERMS} short terms, {MAX_TERM_BYTES} combined bytes. Remove private names and confidential terms.")
+    try:
+        terms = validate_terms(text.splitlines())
+    except ValueError as exc:
+        st.error(str(exc))
+        return (), False
+    if not active and terms != state.get("_approved_vocab_signature"):
+        state["_approved_vocab_signature"] = terms
+        state["conversation_consent"] = False
+    if terms:
+        st.caption(f"{len(terms)} reviewed hints ready. Hints guide recognition but cannot guarantee the exact spoken words.")
+    else:
+        st.caption("No hints selected. The normal speech recognition pipeline will be used.")
+    return terms, True
+
+
+def show_transcript_details(turn):
+    """Show recognition and retrieval diagnostics, not the answer itself."""
+    st.text(turn["transcript"])
+    st.caption(OUTCOME.get(turn["outcome"], turn["outcome"]))
+    if turn.get("latency_ms") is not None:
+        st.caption(f"Response time: {turn['latency_ms'] / 1000:.2f} s (estimated)")
+    elif turn.get("request_elapsed_ms") is not None:
+        st.caption(f"Request time: {turn['request_elapsed_ms'] / 1000:.2f} s")
+    sources = turn.get("retrieved_sources") or []
+    if sources and turn["outcome"] == "answered":
+        with st.expander("Retrieved references", expanded=False):
+            st.caption("Passages supplied to the model, not a verified citation list.")
+            for source in sources:
+                st.text(f"[{source['id']}] {source['source']} · chunk {source['chunk']}")
+            if turn.get("retrieval_ms") is not None:
+                st.caption(f"Local retrieval: {turn['retrieval_ms']:.0f} ms")
     flux = turn.get("flux_transcript")
     nova = turn.get("nova_transcript")
-    if flux and nova and flux.strip() != nova.strip():
-        with st.expander("Transcript details", expanded=False):
+    if flux or nova:
+        with st.expander("Recognition details", expanded=False):
             st.caption(STT_SOURCE.get(turn.get("source"), turn.get("source", "")))
-            st.caption("Flux")
-            st.text(flux)
-            st.caption("Nova-3")
-            st.text(nova)
+            if flux:
+                st.caption("Flux")
+                st.text(flux)
+            if nova:
+                st.caption("Nova-3 / aligned")
+                st.text(nova)
+
+
+def answer_workspace(data):
+    # Keep the last completed answer visible until a newer answer is
+    # available. A skipped acknowledgement must not clear the answer.
+    turns = data["turns"]
+    completed = [t for t in turns if t.get("outcome") == "answered" and t.get("response")]
+    latest = completed[-1] if completed else None
+    substantive = [t for t in turns if t.get("outcome") != "skipped"]
+    current = substantive[-1] if substantive else None
+    if current and current.get("outcome") in ("queued", "thinking"):
+        st.caption("Generating the next answer…")
+    elif current and current.get("outcome") == "failed":
+        st.warning("The latest request failed. Review it in Transcript.")
+    with st.container(border=True, key="answer_panel"):
+        if latest:
+            st.markdown(latest["response"])
+        else:
+            st.caption("Answers will appear here when a question is understood.")
+    if len(completed) > 1:
+        with st.expander("Previous answers", expanded=False):
+            for i, turn in enumerate(reversed(completed[:-1][-10:])):
+                if i:
+                    st.divider()
+                st.markdown(turn["response"])
+
+
+def transcript_workspace(data):
+    status = data["status"]
+    turns = data["turns"]
+    st.subheader("Live transcript")
+    with st.container(border=True, height=200, key="live_transcript_panel"):
+        pending = data.get("pending_transcript", "")
+        live = data.get("live", "")
+        stage = data.get("stage", "")
+        if pending:
+            st.caption("Waiting for the rest of the question")
+            st.text(pending)
+        if live and live != pending and stage in ("speaking", "aligning", "aligned"):
+            st.text(live)
+        elif not pending:
+            st.caption("Listening for the next question…" if status == "listening" else "Start listening to transcribe speech.")
+    st.subheader("Transcript history")
+    recent = turns[-20:]
+    lookup = {t["turn_id"]: t for t in recent}
+    options = ["latest", *reversed(list(lookup))]
+    if st.session_state.get("review_turn", "latest") not in options:
+        st.session_state["review_turn"] = "latest"
+
+    def label_for(value):
+        if value == "latest":
+            return "Latest question"
+        question = " ".join(lookup[value]["transcript"].split())
+        return question[:85] + ("…" if len(question) > 85 else "")
+
+    selected_id = st.selectbox(
+        "Review a question", options, format_func=label_for,
+        key="review_turn", label_visibility="collapsed",
+    )
+    selected = recent[-1] if selected_id == "latest" and recent else lookup.get(selected_id)
+    if selected:
+        with st.container(border=True):
+            show_transcript_details(selected)
+    else:
+        st.caption("Finalized questions will appear here.")
+
+    with st.form("typed_question", clear_on_submit=True, border=False):
+        entered = st.text_area(
+            "Ask or correct a question", height=90, max_chars=4000,
+            placeholder="Type a question…", disabled=status != "listening",
+        )
+        if st.form_submit_button("Ask", disabled=status != "listening", use_container_width=True):
+            if not worker.submit_text(entered):
+                st.warning("Enter a question while listening.")
+            else:
+                st.caption("Question submitted. Switch to Answers to read the response.")
 
 
 initial = worker.snapshot()
@@ -343,6 +564,7 @@ active_at_render = initial["status"] in ACTIVE
 # recreated inside the fast fragment and parsing runs only when a file changes.
 with st.sidebar:
     st.header("Session setup")
+    capture_controls = st.container()
     st.caption("Optional reference documents")
     with st.expander("Resume", expanded=False):
         resume, resume_ready = context_document("Resume", "candidate_resume", active_at_render)
@@ -359,6 +581,8 @@ with st.sidebar:
             placeholder="e.g. AI engineering",
             key="discussion_topic_hint", disabled=active_at_render,
         )
+    with st.expander("Knowledge base (RAG)", expanded=False):
+        knowledge_index, knowledge_ready = knowledge_setup(active_at_render)
     profile = None
     profile_valid = resume_ready and jd_ready
     used_chars = sum(len(x.strip()) for x in (resume, jd, projects, topic))
@@ -367,6 +591,8 @@ with st.sidebar:
     except ValueError as exc:
         profile_valid = False
         st.error(str(exc))
+    with st.expander("Speech accuracy", expanded=False):
+        vocabulary, vocabulary_ready = vocabulary_setup(profile, knowledge_index, active_at_render)
     if not resume_ready or not jd_ready:
         st.error("Review the uploaded document in its section before starting.")
     ready = []
@@ -381,29 +607,34 @@ with st.sidebar:
     st.divider()
     st.caption(
         "Use only conversations you are authorized to process. Audio is sent to "
-        "Deepgram; transcripts and reference text are sent to your configured LLM. "
+        "Deepgram, along with approved vocabulary hints; transcripts, reference text and retrieved knowledge excerpts are sent to your configured LLM. "
         "Review uploads and remove confidential or personal details you do not "
         "want to share."
     )
 
-st.title("Conversation Assistant")
-
-# Keep all session-start controls in one compact row. Source, context and
-# consent are immutable for the lifetime of the running background worker.
-source_col, consent_col, action_col = st.columns([1.05, 1.9, 1], vertical_alignment="bottom")
-with source_col:
+# Keep audio selection and consent together in the sidebar, above the
+# reference documents. The prominent Start/Stop control stays in the main
+# header in both workspaces. Neither screen changes the running audio worker.
+with capture_controls:
     audio_source = st.selectbox(
-        "Audio source",
-        ["microphone", "system"],
-        format_func=audio_label,
+        "Audio source", ["microphone", "system"], format_func=audio_label,
         key="audio_source", disabled=active_at_render,
         on_change=reset_audio_consent,
     )
-with consent_col:
     permitted = st.checkbox(
-        "I have permission to process this audio and reference text.",
+        "I have permission to process this audio, reference text and approved speech hints.",
         key="conversation_consent", disabled=active_at_render,
     )
+    if audio_source == "system":
+        st.caption(
+            "Captures all audio on the default Windows output device, including "
+            "notifications. The microphone is not used."
+        )
+    st.divider()
+
+header, action_col = st.columns([3.4, 1], vertical_alignment="center")
+with header:
+    st.title("Conversation Assistant")
 with action_col:
     if active_at_render:
         if st.button(
@@ -417,20 +648,19 @@ with action_col:
             st.rerun()
     elif st.button(
         "Start listening", type="primary",
-        disabled=not permitted or not profile_valid,
+        disabled=not permitted or not profile_valid or not knowledge_ready or not vocabulary_ready,
         use_container_width=True,
         key="start_session",
     ):
-        if worker.start(profile, audio_source=audio_source):
-            # A new session must follow the latest answer, not an old ID.
+        if worker.start(profile, audio_source=audio_source, knowledge_index=knowledge_index, keyterms=vocabulary):
             st.session_state["review_turn"] = "latest"
         st.rerun()
 
-if audio_source == "system":
-    st.caption(
-        "Windows playback: captures all audio on the default output device, "
-        "including notifications; the microphone is not used."
-    )
+# A view switch never starts a second session or a second audio stream.
+workspace_view = st.radio(
+    "Workspace", ["Answers", "Transcript"], key="workspace_view",
+    horizontal=True, label_visibility="collapsed",
+)
 
 # Poll only while a session is active. There is no automatic idle refresh.
 # A full rerun is needed only when the worker stops to unlock the sidebar.
@@ -461,81 +691,33 @@ def dashboard():
         st.error(data["error"])
     if active and data.get("nova_available") is False:
         st.caption("Using Flux fallback")
+    if active and vocabulary and workspace_view == "Transcript":
+        counts = data.get("vocabulary_status", {})
+        labels = []
+        for model, name in (("flux-general-en", "Flux"), ("nova-3", "Nova-3")):
+            if model in counts:
+                labels.append(f"{name}: {counts[model]} hints requested")
+        if labels:
+            st.caption(" · ".join(labels))
 
-    turns = data["turns"]
-    # No repeated full history feed. The compact selector is both navigation
-    # and a way to leave the current answer on screen while reviewing a turn.
-    left, right = st.columns([1, 2.55], gap="medium")
-    with left:
-        st.subheader("Live transcript")
-        with st.container(border=True, height=150, key="live_transcript_panel"):
-            live = data.get("live") or ""
-            stage = data.get("stage")
-            if live and stage in ("speaking", "aligning"):
-                st.text(live)
-            elif status == "listening":
-                st.caption("Listening for the next question…")
-            else:
-                st.caption("Start listening to transcribe speech.")
-
-        st.subheader("History")
-        # Acknowledgments stay in the worker history but don't displace
-        # answers in the interface. Keep failed/cancelled turns for review.
-        substantive = [t for t in turns if t["outcome"] != "skipped"]
-        recent = substantive[-20:]
-        lookup = {t["turn_id"]: t for t in recent}
-        options = ["latest", *reversed(list(lookup))]
-        if st.session_state.get("review_turn", "latest") not in options:
-            st.session_state["review_turn"] = "latest"
-
-        def label_for(value):
-            if value == "latest":
-                return "Latest answer"
-            question = " ".join(lookup[value]["transcript"].split())
-            return question[:65] + ("…" if len(question) > 65 else "")
-
-        selected_id = st.selectbox(
-            "Review a question", options, format_func=label_for,
-            key="review_turn", label_visibility="collapsed",
-        )
-        selected = (
-            substantive[-1] if selected_id == "latest" and substantive
-            else lookup.get(selected_id)
-        )
-
-        with st.form("typed_question", clear_on_submit=True, border=False):
-            entered = st.text_area(
-                "Ask or correct a question", height=90, max_chars=4000,
-                placeholder="Type a question…",
-                disabled=status != "listening",
+    if workspace_view == "Answers":
+        answer_workspace(data)
+    else:
+        transcript_workspace(data)
+        summary = data.get("summary") or {}
+        measured = summary.get("answered_turns_measured", 0)
+        if measured:
+            stats = summary.get("estimated_speech_end_to_answer", {})
+            mean = stats.get("mean_ms")
+            avg = f"{mean / 1000:.2f} s average" if mean is not None else "Average unavailable"
+            within = summary.get("answers_within_3_seconds", 0)
+            st.caption(f"Last session · {measured} measured · {avg} · {within}/{measured} within 3 s")
+        if summary.get("held_fragments"):
+            st.caption(
+                f"Turn assembly · {summary['held_fragments']} held · "
+                f"{summary.get('merged_fragments', 0)} joined · "
+                f"{summary.get('fragment_timeouts', 0)} timed out"
             )
-            if st.form_submit_button(
-                "Ask", disabled=status != "listening", use_container_width=True,
-            ):
-                if not worker.submit_text(entered):
-                    st.warning("Enter a question while listening.")
-                else:
-                    # Don't mutate the already-rendered selector's key.
-                    # Its default remains latest unless review was requested.
-                    st.caption("Question submitted.")
-
-    with right:
-        st.subheader("Answer")
-        # Large, readable answer area; long code/answers can scroll inside.
-        with st.container(border=True, height=530, key="answer_panel"):
-            if selected:
-                show_answer(selected)
-            else:
-                st.caption("Answers will appear here.")
-
-    summary = data.get("summary") or {}
-    measured = summary.get("answered_turns_measured", 0)
-    if measured:
-        stats = summary.get("estimated_speech_end_to_answer", {})
-        mean = stats.get("mean_ms")
-        avg = f"{mean / 1000:.2f} s average" if mean is not None else "Average unavailable"
-        within = summary.get("answers_within_3_seconds", 0)
-        st.caption(f"Last session · {measured} measured · {avg} · {within}/{measured} within 3 s")
 
 
 dashboard()

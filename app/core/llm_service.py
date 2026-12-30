@@ -9,6 +9,7 @@ import httpx
 
 from app.config import Config
 from app.core.session_profile import SessionProfile
+from app.core.knowledge_index import KnowledgeIndex, RAG_INSTRUCTIONS, reference_message
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,7 @@ class LLMService:
 
         self.provider = Config.LLM_PROVIDER
         self.session_profile = None
+        self.knowledge_index = None
 
         self.reset_metrics()
 
@@ -97,6 +99,8 @@ class LLMService:
 
         self.last_reasoning_chunks = 0
         self.last_reasoning_characters = 0
+        self.last_retrieved_sources = []
+        self.last_retrieval_ms = None
 
     def _configure_cerebras(self):
 
@@ -171,16 +175,20 @@ class LLMService:
         """Attach a validated immutable session profile; no extra LLM call."""
         self.session_profile = profile
 
+    def set_knowledge_index(self, index: KnowledgeIndex | None):
+        self.knowledge_index = index
+
     def build_messages(
         self,
         question: str,
         history: list[dict] | None = None,
+        *, retrieved=(),
     ) -> list[dict]:
 
         messages = [
             {
                 "role": "system",
-                "content": self.system_prompt,
+                "content": self.system_prompt + ("\n\n" + RAG_INSTRUCTIONS if retrieved or getattr(self, "knowledge_index", None) is not None else ""),
             }
         ]
 
@@ -192,6 +200,10 @@ class LLMService:
 
         if history:
             messages.extend(history)
+
+        knowledge = reference_message(retrieved)
+        if knowledge is not None:
+            messages.append(knowledge)
 
         messages.append(
             {
@@ -206,12 +218,14 @@ class LLMService:
         self,
         question: str,
         history: list[dict] | None = None,
+        *, retrieved=(),
     ) -> dict:
 
         payload = {
             "messages": self.build_messages(
                 question,
                 history,
+                retrieved=retrieved,
             ),
             "stream": True,
             "temperature": 0.3,
@@ -282,12 +296,18 @@ class LLMService:
         if not question:
             return
 
-        payload = self.build_payload(
-            question,
-            history,
-        )
-
         start_time = time.perf_counter()
+        retrieved = ()
+        index = getattr(self, "knowledge_index", None)
+        if index is not None:
+            try:
+                retrieved = await index.retrieve(question, history)
+                self.last_retrieved_sources = [r.metadata() for r in retrieved]
+            except Exception:
+                logger.warning("Knowledge retrieval unavailable; answering without excerpts.")
+            finally:
+                self.last_retrieval_ms = (time.perf_counter() - start_time) * 1000
+        payload = self.build_payload(question, history, retrieved=retrieved)
 
         has_visible_content = False
 
@@ -551,6 +571,8 @@ class LLMService:
             "reasoning_characters": self.last_reasoning_characters,
             "usage": self.last_usage.copy(),
             "error_type": self.last_error,
+            "retrieval_ms": self.last_retrieval_ms,
+            "retrieved_passages": len(self.last_retrieved_sources),
         }
 
     def log_diagnostics(self):

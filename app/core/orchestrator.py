@@ -472,6 +472,14 @@ class Orchestrator:
                 response=response if outcome == "answered" else None,
                 latency_ms=sample.speech_to_result_ms if sample else None,
                 request_elapsed_ms=total_time * 1000,
+                retrieved_sources=(
+                    list(getattr(self.llm, "last_retrieved_sources", []))
+                    if outcome == "answered" else []
+                ),
+                retrieval_ms=(
+                    getattr(self.llm, "last_retrieval_ms", None)
+                    if outcome == "answered" else None
+                ),
             )
 
             print("\n" + "-" * 60)

@@ -18,6 +18,9 @@ from app.core.system_audio_capture import SystemAudioCapture, LoopbackError
 from app.core.orchestrator import Orchestrator
 from app.core.speech_to_text import SpeechToText
 from app.core.session_profile import SessionProfile
+from app.core.knowledge_index import KnowledgeIndex
+from app.core.speech_vocabulary import validate_terms
+from app.core.turn_assembler import TurnAssembler
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +73,8 @@ class LiveSession:
         self._stop_requested = threading.Event()
         self._loop = None
         self._orchestrator = None
+        self._assembler = None
+        self._pending_transcript = ""
         self._status = "idle"
         self._live = ""
         self._stage = "idle"
@@ -80,7 +85,10 @@ class LiveSession:
         self._last_heartbeat = time.monotonic()
         self._summary = {}
         self._profile = None
+        self._knowledge_index = None
         self._audio_source = "microphone"
+        self._keyterms = ()
+        self._vocabulary_status = {}
 
     def snapshot(self, *, heartbeat=True):
         with self._lock:
@@ -90,15 +98,18 @@ class LiveSession:
                 "status": self._status,
                 "audio_source": self._audio_source,
                 "live": self._live,
+                "pending_transcript": self._pending_transcript,
                 "stage": self._stage,
                 "nova_available": self._nova_available,
-                "turns": [dict(turn) for turn in self._turns.values()],
+                "vocabulary_status": dict(self._vocabulary_status),
+                "turns": [dict(turn, retrieved_sources=[dict(r) for r in turn.get("retrieved_sources", [])]) for turn in self._turns.values()],
                 "error": self._error,
                 "notice": self._notice,
                 "summary": dict(self._summary),
             }
 
-    def start(self, profile: SessionProfile | None = None, *, audio_source="microphone"):
+    def start(self, profile: SessionProfile | None = None, *, audio_source="microphone", knowledge_index: KnowledgeIndex | None = None, keyterms=()):
+        keyterms = validate_terms(keyterms)
         if audio_source not in ("microphone", "system"):
             raise ValueError("Unknown audio source")
         with self._lock:
@@ -112,10 +123,14 @@ class LiveSession:
                 return False
             self._stop_requested.clear()
             self._profile = profile
+            self._knowledge_index = knowledge_index
+            self._keyterms = keyterms
+            self._vocabulary_status.clear()
             self._audio_source = audio_source
             self._turns.clear()
             self._summary.clear()
             self._live = ""
+            self._pending_transcript = ""
             self._stage = "connecting"
             self._error = ""
             self._notice = ""
@@ -131,6 +146,8 @@ class LiveSession:
                 _MIC_LOCK.release()
                 self._status = "error"
                 self._error = "Could not start the background worker."
+                self._knowledge_index = None
+                self._keyterms = ()
                 return False
             return True
 
@@ -160,7 +177,10 @@ class LiveSession:
         # Runs on the same event loop as the orchestrator queue.
         with self._lock:
             orchestrator = self._orchestrator
+            assembler = self._assembler
             listening = self._status == "listening"
+        if listening and assembler is not None:
+            assembler.flush()
         if not listening or orchestrator is None or not orchestrator.submit_turn(text):
             with self._lock:
                 self._notice = "Typed question was not accepted. Try again."
@@ -172,6 +192,10 @@ class LiveSession:
                 if not self._stop_requested.is_set():
                     self._status = "listening"
                     self._stage = "waiting"
+            elif kind == "turn_pending":
+                self._pending_transcript = event.get("transcript", "")
+            elif kind == "vocabulary_status":
+                self._vocabulary_status[event["model"]] = event["count"]
             elif kind == "nova_status":
                 self._nova_available = event.get("available")
             elif kind == "live":
@@ -206,6 +230,8 @@ class LiveSession:
                             "response": event.get("response"),
                             "latency_ms": event.get("latency_ms"),
                             "request_elapsed_ms": event.get("request_elapsed_ms"),
+                            "retrieved_sources": [dict(r) for r in event.get("retrieved_sources", [])],
+                            "retrieval_ms": event.get("retrieval_ms"),
                         })
 
     async def _watchdog(self):
@@ -223,6 +249,7 @@ class LiveSession:
     async def _run(self):
         audio = None
         orchestrator = None
+        assembler = None
         tasks = set()
         try:
             with self._lock:
@@ -236,12 +263,25 @@ class LiveSession:
             with self._lock:
                 self._orchestrator = orchestrator
                 profile = self._profile
+                knowledge_index = self._knowledge_index
+                keyterms = self._keyterms
             if profile is not None and profile.has_context:
                 orchestrator.llm.set_session_profile(profile)
+            if knowledge_index is not None:
+                orchestrator.llm.set_knowledge_index(knowledge_index)
+            assembler = TurnAssembler(orchestrator.submit_turn, on_event=self._event)
+            with self._lock:
+                self._assembler = assembler
+
+            def speech_event(event):
+                assembler.note_event(event)
+                self._event(event)
+
             speech = SpeechToText(
                 audio_capture=audio,
-                on_timed_transcript=orchestrator.submit_turn,
-                on_event=self._event,
+                on_timed_transcript=assembler.accept,
+                on_event=speech_event,
+                **({"keyterms": keyterms} if keyterms else {}),
             )
             await orchestrator.start()
             if self._stop_requested.is_set():
@@ -253,6 +293,8 @@ class LiveSession:
             for task in done:
                 task.result()
         finally:
+            if assembler is not None:
+                assembler.close()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -264,6 +306,12 @@ class LiveSession:
                     await orchestrator.stop()
                     with self._lock:
                         self._summary = orchestrator.latency.summary()
+                        if assembler is not None:
+                            self._summary.update(
+                                held_fragments=assembler.held_count,
+                                merged_fragments=assembler.merged_count,
+                                fragment_timeouts=assembler.timeout_count,
+                            )
 
     def _thread_main(self):
         failed = False
@@ -282,7 +330,11 @@ class LiveSession:
             with self._lock:
                 self._loop = None
                 self._orchestrator = None
+                self._assembler = None
+                self._pending_transcript = ""
                 self._profile = None
+                self._knowledge_index = None
+                self._keyterms = ()
                 self._status = "error" if failed else "stopped"
                 self._stage = "idle"
                 self._live = ""

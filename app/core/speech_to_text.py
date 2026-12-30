@@ -6,9 +6,12 @@ import json
 import logging
 import time
 from collections import Counter
+from contextlib import asynccontextmanager
 from urllib.parse import urlencode
 
 from websockets.asyncio.client import connect
+from websockets.exceptions import InvalidStatus
+from app.core.speech_vocabulary import validate_terms
 
 from app.config import Config
 from app.core.audio_capture import AudioCapture
@@ -22,7 +25,7 @@ NOVA_QUEUE_SIZE = 10
 FLUX_TURN_QUEUE_SIZE = 64
 
 
-def build_url(model, sample_rate):
+def build_url(model, sample_rate, keyterms=()):
     params = {
         "model": model, "encoding": "linear16", "sample_rate": sample_rate,
     }
@@ -41,7 +44,13 @@ def build_url(model, sample_rate):
         })
     else:
         raise ValueError("Unsupported STT model")
-    return endpoint + "?" + urlencode(params)
+    terms = validate_terms(keyterms)
+    if terms:
+        params["keyterm"] = terms
+        # Redact supplied terms from Deepgram usage records, not from the
+        # actual speech request. This is not a promise of zero retention.
+        params["redact_usage"] = "true"
+    return endpoint + "?" + urlencode(params, doseq=True)
 
 
 def parse_flux(data, received_at):
@@ -82,13 +91,14 @@ def parse_nova(data, received_at):
 
 class SpeechToText:
     def __init__(self, audio_capture: AudioCapture, on_final_transcript=None,
-                 *, on_timed_transcript=None, on_event=None):
+                 *, on_timed_transcript=None, on_event=None, keyterms=()):
         self.audio_capture = audio_capture
         self.on_final_transcript = on_final_transcript
         self.on_timed_transcript = on_timed_transcript
         self.on_event = on_event
-        self.url = build_url("flux-general-en", Config.TARGET_SAMPLE_RATE)
-        self.nova_url = build_url("nova-3", Config.TARGET_SAMPLE_RATE)
+        self.keyterms = validate_terms(keyterms)
+        self.url = build_url("flux-general-en", Config.TARGET_SAMPLE_RATE, self.keyterms)
+        self.nova_url = build_url("nova-3", Config.TARGET_SAMPLE_RATE, self.keyterms)
         self._reset()
 
     def _emit(self, event_type, **fields):
@@ -230,12 +240,12 @@ class SpeechToText:
             if event == "StartOfTurn":
                 self.last_transcript = ""
                 print("\n[START] Speaker started speaking", flush=True)
-                self._emit("live", transcript="", stage="speaking")
+                self._emit("live", transcript="", stage="speaking", received_at=received)
             elif event == "Update":
                 if transcript and transcript != self.last_transcript:
                     self.last_transcript = transcript
                     print(f"[LIVE] {transcript}", flush=True)
-                    self._emit("live", transcript=transcript, stage="speaking")
+                    self._emit("live", transcript=transcript, stage="speaking", received_at=received)
             elif event == "EagerEndOfTurn" and transcript:
                 print(f"\n[EAGER END] {transcript}", flush=True)
             elif event == "TurnResumed":
@@ -258,7 +268,7 @@ class SpeechToText:
                 turn["word_end_audio_seconds"] = word_end
                 turn["speech_end_estimate"] = estimate
                 print(f"\n[FLUX FINAL] {transcript}", flush=True)
-                self._emit("live", transcript=transcript, stage="aligning")
+                self._emit("live", transcript=transcript, stage="aligning", received_at=received)
                 try:
                     self.turn_queue.put_nowait(turn)
                 except asyncio.QueueFull:
@@ -312,16 +322,44 @@ class SpeechToText:
             finally:
                 self.turn_queue.task_done()
 
+    async def _open_socket(self, model, headers, **kwargs):
+        url = self.url if model == "flux-general-en" else self.nova_url
+        try:
+            websocket = await connect(url, additional_headers=headers, **kwargs)
+            count = len(self.keyterms)
+        except InvalidStatus as exc:
+            # Only retry a rejected parameter request at startup. Never
+            # retry auth/quota failures or reconnect during live audio.
+            if not self.keyterms or exc.response.status_code not in (400, 422):
+                raise
+            logger.warning("%s rejected vocabulary parameters; retrying without them", model)
+            websocket = await connect(
+                build_url(model, Config.TARGET_SAMPLE_RATE),
+                additional_headers=headers, **kwargs,
+            )
+            count = 0
+        logger.info("%s vocabulary hints in connection request: %d", model, count)
+        self._emit("vocabulary_status", model=model, count=count)
+        return websocket
+
+    @asynccontextmanager
+    async def _primary_socket(self, headers):
+        websocket = await self._open_socket(
+            "flux-general-en", headers, open_timeout=15,
+            ping_interval=20, ping_timeout=20, close_timeout=5,
+        )
+        try:
+            yield websocket
+        finally:
+            await websocket.close()
+
     async def run(self):
         if not Config.DEEPGRAM_API_KEY:
             raise ValueError("Deepgram API key is missing")
         self._reset()
         headers = {"Authorization": f"Token {Config.DEEPGRAM_API_KEY}"}
         logger.info("Connecting to Deepgram Flux...")
-        async with connect(
-            self.url, additional_headers=headers, open_timeout=15,
-            ping_interval=20, ping_timeout=20, close_timeout=5,
-        ) as flux_ws:
+        async with self._primary_socket(headers) as flux_ws:
             # Connect both before the first PCM sample so their timestamps
             # describe the same audio timeline. No mid-session Nova reconnect.
             nova_ws = None
@@ -329,8 +367,8 @@ class SpeechToText:
             try:
                 try:
                     logger.info("Connecting to Deepgram Nova-3...")
-                    nova_ws = await connect(
-                        self.nova_url, additional_headers=headers,
+                    nova_ws = await self._open_socket(
+                        "nova-3", headers,
                         open_timeout=5, ping_interval=20, ping_timeout=20,
                         close_timeout=2,
                     )
