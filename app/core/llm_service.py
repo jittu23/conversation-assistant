@@ -1,15 +1,23 @@
+import asyncio
 import json
 import logging
 import time
 from pathlib import Path
+from contextlib import aclosing
 from typing import AsyncIterator
 from urllib.parse import quote
 
 import httpx
 
 from app.config import Config
+from app.runtime_settings import SETTINGS
+from app.core.answer_policy import ANSWER_POLICY_VERSION, compose_system_prompt
+from app.core.contextual_interpretation import INTERPRETATION_INSTRUCTIONS
 from app.core.session_profile import SessionProfile
 from app.core.knowledge_index import KnowledgeIndex, RAG_INSTRUCTIONS, reference_message
+from app.core.llm_failover import (
+    GROQ_ENDPOINT, FAILOVER_ERRORS, COOLDOWN_ERRORS, groq_config, retry_after_seconds,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +45,11 @@ class LLMService:
         self.provider = Config.LLM_PROVIDER
         self.session_profile = None
         self.knowledge_index = None
+        self.fallback_enabled = False
+        self._groq_client = None
+        self._groq_model = None
+        self._primary_blocked_until = 0.
+        self._groq_blocked_until = 0.
 
         self.reset_metrics()
 
@@ -46,9 +59,15 @@ class LLMService:
             project_root / "prompts" / "system_prompt.txt"
         )
 
-        self.system_prompt = prompt_path.read_text(
+        self.base_system_prompt = prompt_path.read_text(
             encoding="utf-8"
         ).strip()
+        self.answer_policy_version = (
+            ANSWER_POLICY_VERSION if SETTINGS.answer_policy_enabled else None
+        )
+        self.system_prompt = compose_system_prompt(
+            self.base_system_prompt, enabled=bool(SETTINGS.answer_policy_enabled),
+        )
 
         if self.provider == "azure_openai":
             self._configure_azure()
@@ -101,6 +120,26 @@ class LLMService:
         self.last_reasoning_characters = 0
         self.last_retrieved_sources = []
         self.last_retrieval_ms = None
+        self.last_provider = None
+        self.last_model = None
+        self.last_max_tokens = None
+        self.last_attempt_started_at = None
+        self.last_fallback_used = False
+        self.last_failover_reason = None
+
+    def enable_groq_fallback(self):
+        """Only call after the user explicitly authorizes this extra provider."""
+        if self.fallback_enabled:
+            return
+        key, model = groq_config()
+        self._groq_client = httpx.AsyncClient(
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            timeout=Config.LLM_TIMEOUT,
+            limits=httpx.Limits(max_connections=2, max_keepalive_connections=1, keepalive_expiry=60.),
+        )
+        self._groq_model = model
+        self.fallback_enabled = True
+        logger.info("Optional Groq fallback enabled | Model: %s", model)
 
     def _configure_cerebras(self):
 
@@ -185,12 +224,18 @@ class LLMService:
         *, retrieved=(),
     ) -> list[dict]:
 
-        messages = [
-            {
-                "role": "system",
-                "content": self.system_prompt + ("\n\n" + RAG_INSTRUCTIONS if retrieved or getattr(self, "knowledge_index", None) is not None else ""),
-            }
-        ]
+        system = self.system_prompt + ("\n\n" + RAG_INSTRUCTIONS if retrieved or getattr(self, "knowledge_index", None) is not None else "")
+        # Add the short interpretation contract only when an advisory
+        # candidate envelope is present. Treat its contents as user data.
+        try:
+            envelope = json.loads(question) if question.startswith("{") else None
+        except ValueError:
+            envelope = None
+        if (isinstance(envelope, dict) and
+                envelope.get("type") == "speech_recognition_alternatives" and
+                envelope.get("contextual_candidates")):
+            system += "\n\n" + INTERPRETATION_INSTRUCTIONS
+        messages = [{"role": "system", "content": system}]
 
         profile = getattr(self, "session_profile", None)
         if profile is not None:
@@ -228,7 +273,7 @@ class LLMService:
                 retrieved=retrieved,
             ),
             "stream": True,
-            "temperature": 0.3,
+            "temperature": SETTINGS.llm_temperature,
         }
 
         if self.provider == "azure_openai":
@@ -251,6 +296,7 @@ class LLMService:
         self,
         status_code: int,
         retry_after: str | None = None,
+        *, provider=None,
     ) -> LLMError:
 
         if status_code == 429:
@@ -260,6 +306,10 @@ class LLMService:
         elif status_code in (401, 403):
 
             error_type = "authentication"
+
+        elif status_code == 408:
+
+            error_type = "timeout"
 
         elif status_code == 400:
 
@@ -275,7 +325,7 @@ class LLMService:
 
         return LLMError(
             message=(
-                f"{self.provider} API error "
+                f"{provider or self.provider} API error "
                 f"{status_code}: {error_type}"
             ),
             error_type=error_type,
@@ -283,40 +333,55 @@ class LLMService:
             retry_after=retry_after,
         )
 
-    async def stream_response(
-        self,
-        question: str,
-        history: list[dict] | None = None,
-    ) -> AsyncIterator[str]:
-
-        self.reset_metrics()
-
-        question = question.strip()
-
-        if not question:
-            return
-
-        start_time = time.perf_counter()
+    async def _prepare_payload(self, question, history):
         retrieved = ()
         index = getattr(self, "knowledge_index", None)
         if index is not None:
+            started = time.perf_counter()
             try:
                 retrieved = await index.retrieve(question, history)
                 self.last_retrieved_sources = [r.metadata() for r in retrieved]
             except Exception:
                 logger.warning("Knowledge retrieval unavailable; answering without excerpts.")
             finally:
-                self.last_retrieval_ms = (time.perf_counter() - start_time) * 1000
-        payload = self.build_payload(question, history, retrieved=retrieved)
+                self.last_retrieval_ms = (time.perf_counter() - started) * 1000
+        return self.build_payload(question, history, retrieved=retrieved)
 
+    async def stream_response(
+        self,
+        question: str,
+        history: list[dict] | None = None,
+    ) -> AsyncIterator[str]:
+        """Primary-only streaming; never append another provider to emitted text."""
+        self.reset_metrics()
+        question = question.strip()
+        if not question:
+            return
+        start_time = time.perf_counter()
+        payload = await self._prepare_payload(question, history)
+        async with aclosing(self._stream_payload(
+            payload, client=self.client, url=self.url, params=self.params,
+            provider=self.provider, model=self.model, max_tokens=self.max_tokens,
+            start_time=start_time,
+        )) as stream:
+            async for token in stream:
+                yield token
+
+    async def _stream_payload(
+        self, payload, *, client, url, params, provider, model, max_tokens, start_time
+    ) -> AsyncIterator[str]:
+        self.last_provider = provider
+        self.last_model = model
+        self.last_max_tokens = max_tokens
+        self.last_attempt_started_at = start_time
         has_visible_content = False
 
         try:
 
-            async with self.client.stream(
+            async with client.stream(
                 "POST",
-                self.url,
-                params=self.params,
+                url,
+                params=params,
                 json=payload,
             ) as response:
 
@@ -340,12 +405,11 @@ class LLMService:
                 )
 
                 if response.status_code != 200:
-
-                    await response.aread()
-
+                    # Headers already carry the retry advice. Do not wait
+                    # for an error body and consume the fallback budget.
                     raise self.classify_http_error(
                         response.status_code,
-                        self.last_retry_after,
+                        self.last_retry_after, provider=provider,
                     )
 
                 async for line in response.aiter_lines():
@@ -380,11 +444,23 @@ class LLMService:
                         )
 
                     if data.get("error"):
-
-                        raise LLMError(
-                            "Provider returned a streaming error",
-                            "stream_error",
-                        )
+                        # Only recognized operational errors are eligible
+                        # for failover. Never route around explicit filtering,
+                        # authentication or an unclassified provider rejection.
+                        details = data["error"]
+                        code = str(details.get("code") or "").lower() if isinstance(details, dict) else ""
+                        kind = str(details.get("type") or "").lower() if isinstance(details, dict) else ""
+                        codes = {code, kind}
+                        if codes & {"rate_limit", "rate_limit_exceeded", "too_many_requests_error", "request_quota_exceeded"}:
+                            error_type = "rate_limit"
+                        elif codes & {"server_error", "provider_error", "service_unavailable", "overloaded_error", "internal_server_error"}:
+                            error_type = "provider_error"
+                        elif any(x in value for value in codes for x in ("content_filter", "content_policy", "safety", "moderation")):
+                            error_type = "content_filter"
+                        else:
+                            error_type = "provider_stream_rejected"
+                        raise LLMError("Provider returned a streaming error", error_type,
+                                       retry_after=self.last_retry_after)
 
                     # Capture token usage when supplied
                     # by the provider.
@@ -401,7 +477,8 @@ class LLMService:
 
                     if not choices:
                         continue
-
+                    if not isinstance(choices, list) or not isinstance(choices[0], dict):
+                        raise LLMError("Invalid choices in streaming response", "invalid_stream")
                     choice = choices[0]
 
                     finish_reason = choice.get(
@@ -414,7 +491,11 @@ class LLMService:
                             finish_reason
                         )
 
+                    if finish_reason == "content_filter":
+                        raise LLMError("Response stopped by content filtering", "content_filter")
                     delta = choice.get("delta") or {}
+                    if not isinstance(delta, dict):
+                        raise LLMError("Invalid delta in streaming response", "invalid_stream")
 
                     # Track reasoning metadata only.
                     # Do not store or display reasoning text.
@@ -504,6 +585,10 @@ class LLMService:
                     "empty_response",
                 )
 
+        except asyncio.CancelledError:
+            self.last_error = "cancelled"
+            raise
+
         except LLMError as error:
 
             self.last_error = error.error_type
@@ -515,7 +600,7 @@ class LLMService:
             self.last_error = "timeout"
 
             raise LLMError(
-                f"{self.provider} request timed out",
+                f"{provider} request timed out",
                 "timeout",
             ) from error
 
@@ -553,12 +638,136 @@ class LLMService:
 
         return "".join(response_parts).strip()
 
+    async def _buffered_attempt(self, payload, *, fallback, budget):
+        # Reset the transport metrics only, keeping one retrieval result and
+        # logical-turn route metadata for both provider attempts.
+        refs, retrieval_ms = self.last_retrieved_sources, self.last_retrieval_ms
+        reason = self.last_failover_reason
+        self.reset_metrics()
+        self.last_retrieved_sources, self.last_retrieval_ms = refs, retrieval_ms
+        self.last_failover_reason = reason
+        self.last_fallback_used = fallback
+        if fallback:
+            route_payload = {
+                "messages": payload["messages"], "stream": True,
+                "temperature": payload["temperature"],
+                "model": self._groq_model,
+                "max_completion_tokens": SETTINGS.groq_max_tokens,
+            }
+            if self._groq_model in ("openai/gpt-oss-20b", "openai/gpt-oss-120b"):
+                route_payload["reasoning_effort"] = "low"
+            client, url, params = self._groq_client, GROQ_ENDPOINT, {}
+            provider, model, tokens = "groq", self._groq_model, SETTINGS.groq_max_tokens
+        else:
+            route_payload = payload
+            client, url, params = self.client, self.url, self.params
+            provider, model, tokens = self.provider, self.model, self.max_tokens
+
+        async def collect():
+            # Never show or store a partial failed response. No concatenation
+            # between providers; only the completed answer goes to memory.
+            start = time.perf_counter()
+            async with aclosing(self._stream_payload(
+                route_payload, client=client, url=url, params=params,
+                provider=provider, model=model, max_tokens=tokens, start_time=start,
+            )) as stream:
+                return "".join([token async for token in stream]).strip()
+        try:
+            return await asyncio.wait_for(collect(), timeout=budget)
+        except asyncio.TimeoutError as exc:
+            self.last_error = "timeout"
+            raise LLMError(f"{provider} attempt exceeded its time budget", "timeout") from exc
+
+    def _record_cooldown(self, error, *, fallback):
+        # Respect a provider's Retry-After; while it is cooling down, avoid
+        # repeated calls that would only waste the user's latency budget.
+        if error.error_type in COOLDOWN_ERRORS:
+            duration = max(SETTINGS.llm_provider_cooldown_ms / 1000,
+                           retry_after_seconds(error.retry_after))
+        elif error.retry_after and error.error_type in FAILOVER_ERRORS:
+            duration = retry_after_seconds(error.retry_after)
+        elif fallback and error.error_type in ("authentication", "invalid_request", "http_error"):
+            # A misconfigured optional provider is disabled for this session.
+            duration = float("inf")
+        else:
+            return
+        attr = "_groq_blocked_until" if fallback else "_primary_blocked_until"
+        setattr(self, attr, max(getattr(self, attr), time.perf_counter() + duration))
+
+    async def generate_with_failover(self, question, history, *, budget):
+        """At most two sequential attempts with ONE total post-submission budget.
+
+        Called exclusively for buffered answers after per-session authorization.
+        The primary-only streaming path remains untouched for legacy callers.
+        """
+        if not self.fallback_enabled:
+            raise RuntimeError("Groq fallback has not been authorized")
+        self.reset_metrics()
+        deadline = time.perf_counter() + budget
+        question = question.strip()
+        if not question:
+            raise LLMError("Empty question", "invalid_request")
+        try:
+            payload = await asyncio.wait_for(
+                self._prepare_payload(question, history), timeout=max(0., budget),
+            )
+        except asyncio.TimeoutError as exc:
+            raise LLMError("Response deadline exceeded during preparation", "deadline_exceeded") from exc
+
+        def remaining():
+            return max(0., deadline - time.perf_counter())
+
+        def ready(fallback):
+            return time.perf_counter() >= (
+                self._groq_blocked_until if fallback else self._primary_blocked_until
+            )
+        if remaining() <= 0:
+            raise LLMError("Response deadline exceeded", "deadline_exceeded")
+
+        attempts = 0
+        if ready(False):
+            available = remaining()
+            reserve = SETTINGS.llm_fallback_reserve_ms / 1000
+            # Do not shorten healthy primary generation unless there is
+            # enough remaining time for meaningful work on both providers.
+            limit = available
+            if ready(True) and available >= reserve + .25:
+                limit = min(available - reserve, SETTINGS.llm_primary_attempt_ms / 1000)
+            try:
+                return await self._buffered_attempt(payload, fallback=False, budget=limit), 0
+            except LLMError as error:
+                if error.error_type not in FAILOVER_ERRORS:
+                    raise
+                self._record_cooldown(error, fallback=False)
+                if not ready(True):
+                    raise
+                if remaining() < .15:
+                    raise LLMError("Insufficient time for a secondary attempt", "deadline_exceeded") from error
+                self.last_failover_reason = error.error_type
+                attempts = 1
+        else:
+            if not ready(True):
+                raise LLMError("Both providers are cooling down or unavailable", "providers_unavailable")
+            self.last_failover_reason = "primary_cooldown"
+
+        available = remaining()
+        if available < .15:
+            raise LLMError("Insufficient time for Groq fallback", "deadline_exceeded")
+        logger.warning("Using authorized Groq fallback | Reason: %s", self.last_failover_reason)
+        try:
+            return await self._buffered_attempt(payload, fallback=True, budget=available), attempts
+        except LLMError as error:
+            self._record_cooldown(error, fallback=True)
+            raise
+
     def get_diagnostics(self) -> dict:
 
         return {
-            "provider": self.provider,
-            "model": self.model,
-            "max_completion_tokens": self.max_tokens,
+            "provider": self.last_provider or self.provider,
+            "model": self.last_model or self.model,
+            "max_completion_tokens": self.last_max_tokens or self.max_tokens,
+            "fallback_used": self.last_fallback_used,
+            "fallback_reason": self.last_failover_reason,
             "status_code": self.last_status_code,
             "request_id": self.last_request_id,
             "retry_after": self.last_retry_after,
@@ -592,6 +801,10 @@ class LLMService:
 
     async def close(self):
 
-        await self.client.aclose()
+        try:
+            await self.client.aclose()
+        finally:
+            if getattr(self, "_groq_client", None) is not None:
+                await self._groq_client.aclose()
 
         logger.info("LLM service closed")

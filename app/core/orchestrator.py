@@ -4,6 +4,8 @@ import time
 
 from dataclasses import dataclass
 
+from app.runtime_settings import SETTINGS
+from app.core.contextual_interpretation import ContextualInterpreter
 from app.core.context_manager import ContextManager
 from app.core.question_detector import QuestionDetector
 from app.core.llm_service import LLMService, LLMError
@@ -39,11 +41,12 @@ class Orchestrator:
 
         self.on_event = on_event
         self.llm = LLMService()
+        self.contextual_interpreter = ContextualInterpreter()
         self.latency = LatencyTracker()
         self._last_attempt_started_at = None
 
         self.context = ContextManager(
-            max_turns=10
+            max_turns=SETTINGS.history_turns
         )
 
         self.detector = QuestionDetector()
@@ -65,11 +68,17 @@ class Orchestrator:
         self.recovered_turns = 0
         self.cancelled_turns = 0
 
-        self.max_retries = 1
-        self.retry_delay = 0.15
-        self.response_budget = 3.0
+        self.max_retries = SETTINGS.retry_count
+        self.retry_delay = SETTINGS.retry_delay_ms / 1000
+        self.response_budget = SETTINGS.answer_budget_ms / 1000
 
         self.running = False
+
+    def set_recognition_terms(self, reviewed_terms):
+        self.contextual_interpreter = ContextualInterpreter(
+            reviewed_terms if SETTINGS.contextual_hints_enabled else (),
+            budget_ms=SETTINGS.contextual_hint_budget_ms,
+        )
 
     def _emit(self, event_type, **fields):
         if self.on_event is not None:
@@ -212,6 +221,23 @@ class Orchestrator:
         turn: ConversationTurn,
     ) -> tuple[str, int]:
 
+        # Buffered failover owns the shared deadline and attempt limit.
+        # Keep the legacy same-provider retry path for disabled/missing fallback.
+        if getattr(self.llm, "fallback_enabled", False) is True:
+            remaining = self.get_remaining_budget(turn)
+            if remaining <= 0:
+                self.llm.reset_metrics()
+                raise LLMError("Response deadline exceeded", "deadline_exceeded")
+            try:
+                return await asyncio.wait_for(
+                    self.llm.generate_with_failover(question, history, budget=remaining),
+                    timeout=remaining,
+                )
+            except asyncio.TimeoutError as exc:
+                raise LLMError("Response deadline exceeded", "deadline_exceeded") from exc
+            finally:
+                self._last_attempt_started_at = self.llm.last_attempt_started_at
+
         attempt = 0
 
         while True:
@@ -342,12 +368,28 @@ class Orchestrator:
             exclude_turn_id=memory_turn_id
         )
 
+        # Keep only raw same-turn evidence in memory; advisory candidates
+        # are transient and never leak into subsequent retrieval/history.
+        if turn.timing is not None:
+            hint_started = time.perf_counter()
+            try:
+                question_input, hints = self.contextual_interpreter.enrich(question_input)
+                if hints:
+                    hint_ms = (time.perf_counter() - hint_started) * 1000
+                    self._emit("turn_interpretation", turn_id=turn.turn_id,
+                               candidates=[h.as_data() for h in hints], elapsed_ms=hint_ms)
+                    print(f"[CONTEXT HINTS] {len(hints)} candidate(s) | {hint_ms:.1f} ms", flush=True)
+            except Exception:
+                # Any local matcher failure must leave the raw question usable.
+                logger.warning("Contextual hints unavailable; using original transcript evidence.")
+
         print(
             f"\n[SPEAKER] {result.text}",
             flush=True,
         )
 
         attempts = 0
+        error_type = None
         outcome = "failed"
         response = None
         result_at = None
@@ -377,6 +419,8 @@ class Orchestrator:
             if attempts > 0:
 
                 self.recovered_turns += 1
+                if getattr(self.llm, "fallback_enabled", False) is True:
+                    self.retry_attempts += attempts
 
             if self.detector.is_skip_response(
                 response
@@ -413,6 +457,7 @@ class Orchestrator:
 
         except asyncio.CancelledError:
 
+            error_type = "cancelled"
             self.context.mark_failed(
                 memory_turn_id,
                 "cancelled",
@@ -425,6 +470,7 @@ class Orchestrator:
 
         except LLMError as error:
 
+            error_type = error.error_type
             self.context.mark_failed(
                 memory_turn_id,
                 error.error_type,
@@ -446,6 +492,7 @@ class Orchestrator:
 
         except Exception:
 
+            error_type = "unexpected_error"
             self.context.mark_failed(
                 memory_turn_id,
                 "unexpected_error",
@@ -472,6 +519,14 @@ class Orchestrator:
                 response=response if outcome == "answered" else None,
                 latency_ms=sample.speech_to_result_ms if sample else None,
                 request_elapsed_ms=total_time * 1000,
+                llm_provider=(getattr(self.llm, "last_provider", None)
+                              if isinstance(getattr(self.llm, "last_provider", None), str) else None),
+                llm_model=(getattr(self.llm, "last_model", None)
+                           if isinstance(getattr(self.llm, "last_model", None), str) else None),
+                fallback_used=getattr(self.llm, "last_fallback_used", False) is True,
+                fallback_reason=(getattr(self.llm, "last_failover_reason", None)
+                                 if isinstance(getattr(self.llm, "last_failover_reason", None), str) else None),
+                error_type=error_type,
                 retrieved_sources=(
                     list(getattr(self.llm, "last_retrieved_sources", []))
                     if outcome == "answered" else []

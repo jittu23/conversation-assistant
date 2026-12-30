@@ -12,15 +12,17 @@ from urllib.parse import urlencode
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 from app.core.speech_vocabulary import validate_terms
+from app.core.speech_recovery import RecoverableSpeechError, transport_failure
 
 from app.config import Config
+from app.runtime_settings import SETTINGS
 from app.core.audio_capture import AudioCapture
 from app.core.transcript_aligner import TranscriptAligner
 from app.core.latency_tracker import AudioTimeline, TurnTiming
 
 logger = logging.getLogger(__name__)
 
-BATCH_MS = 80
+BATCH_MS = SETTINGS.audio_batch_ms
 NOVA_QUEUE_SIZE = 10
 FLUX_TURN_QUEUE_SIZE = 64
 
@@ -32,15 +34,16 @@ def build_url(model, sample_rate, keyterms=()):
     if model == "flux-general-en":
         endpoint = "wss://api.deepgram.com/v2/listen"
         params.update({
-            "eot_threshold": 0.6, "eager_eot_threshold": 0.4,
-            "eot_timeout_ms": 1500,
+            "eot_threshold": SETTINGS.flux_eot_threshold,
+            "eager_eot_threshold": SETTINGS.flux_eager_threshold,
+            "eot_timeout_ms": SETTINGS.flux_eot_timeout_ms,
         })
     elif model == "nova-3":
         endpoint = "wss://api.deepgram.com/v1/listen"
         params.update({
             "language": "en", "channels": 1,
             "interim_results": "true", "punctuate": "true",
-            "smart_format": "true", "endpointing": 300,
+            "smart_format": "true", "endpointing": SETTINGS.nova_endpointing_ms,
         })
     else:
         raise ValueError("Unsupported STT model")
@@ -109,7 +112,8 @@ class SpeechToText:
                 logger.exception("Speech event observer failed")
 
     def _reset(self):
-        self.aligner = TranscriptAligner(soft_wait=0.300, hard_wait=0.500)
+        self.aligner = TranscriptAligner(soft_wait=SETTINGS.alignment_soft_ms / 1000,
+                                         hard_wait=SETTINGS.alignment_hard_ms / 1000)
         self.audio_timeline = AudioTimeline(Config.TARGET_SAMPLE_RATE)
         self.nova_queue = asyncio.Queue(maxsize=NOVA_QUEUE_SIZE)
         self.turn_queue = asyncio.Queue(maxsize=FLUX_TURN_QUEUE_SIZE)
@@ -142,10 +146,22 @@ class SpeechToText:
         """Read PCM only once. A congested secondary cannot block Flux."""
         buffer = bytearray()
         batch_size = (Config.TARGET_SAMPLE_RATE * BATCH_MS // 1000) * 2
+        last_pcm = time.monotonic()
         while True:
-            chunk = await asyncio.to_thread(self.audio_capture.read, 0.1)
-            if chunk is None:
+            try:
+                chunk = await asyncio.to_thread(self.audio_capture.read, 0.1)
+            except (ValueError, PermissionError):
+                raise
+            except Exception as exc:
+                raise RecoverableSpeechError("audio_read_failed") from exc
+            if not chunk:
+                # Real mic silence still produces PCM and the loopback
+                # driver synthesizes silence without physical timestamps.
+                # A missing PCM stream is not a healthy muted conversation.
+                if (time.monotonic() - last_pcm) * 1000 >= SETTINGS.audio_stall_ms:
+                    raise RecoverableSpeechError("audio_stalled")
                 continue
+            last_pcm = time.monotonic()
             # Store PCM sample positions before either provider gets the audio.
             self.audio_timeline.append(
                 len(chunk) // 2,
@@ -229,7 +245,9 @@ class SpeechToText:
                 logger.info("Deepgram Flux connection established")
                 continue
             if message_type in ("Error", "FatalError"):
-                raise RuntimeError(f"Flux error: {data}")
+                if data.get("code") in ("NET-0001", "NET-0002") or data.get("err_code") in ("NET-0001", "NET-0002"):
+                    raise RecoverableSpeechError("provider_idle_timeout")
+                raise RuntimeError("Flux reported a fatal stream error; check provider status.")
             if message_type == "Warning":
                 logger.warning("Flux warning: %s", data)
                 continue
@@ -351,9 +369,23 @@ class SpeechToText:
         try:
             yield websocket
         finally:
-            await websocket.close()
+            try:
+                await websocket.close()
+            except Exception:
+                logger.warning("Primary socket close failed")
 
     async def run(self):
+        try:
+            await self._run_epoch()
+        except RecoverableSpeechError:
+            raise
+        except Exception as exc:
+            reason = transport_failure(exc)
+            if reason is not None:
+                raise RecoverableSpeechError(reason) from exc
+            raise
+
+    async def _run_epoch(self):
         if not Config.DEEPGRAM_API_KEY:
             raise ValueError("Deepgram API key is missing")
         self._reset()
@@ -380,24 +412,32 @@ class SpeechToText:
                 except Exception as exc:
                     self.disable_nova(f"startup failure ({type(exc).__name__})")
 
-                self.audio_capture.start()
+                try:
+                    self.audio_capture.start()
+                except (ValueError, PermissionError):
+                    raise
+                except Exception as exc:
+                    raise RecoverableSpeechError("audio_start_failed") from exc
                 self._emit("listening")
                 sender = asyncio.create_task(self.send_audio(flux_ws))
                 receiver = asyncio.create_task(self.receive_transcription(flux_ws))
                 dispatcher = asyncio.create_task(self.dispatch_turns())
                 tasks = {sender, receiver, dispatcher}
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                for task in done:
-                    task.result()
-                # If the primary closes normally, give already received turns
-                # a bounded chance to dispatch before cancelling the worker.
-                if receiver in done and not dispatcher.done():
+                # On a lost primary epoch, stop sending and receiving;
+                # dispatch only already confirmed, queued final turns.
+                # Never manufacture a final from partial words or replay old PCM.
+                if (receiver in done or sender in done) and not dispatcher.done():
                     sender.cancel()
+                    receiver.cancel()
+                    self.disable_nova("primary epoch ended")
                     try:
                         await asyncio.wait_for(self.turn_queue.join(), timeout=0.7)
                     except asyncio.TimeoutError:
                         logger.warning("Pending alignment turns not drained on close")
-                logger.info("Primary speech stream ended")
+                for task in done:
+                    task.result()
+                raise RecoverableSpeechError("primary_stream_ended")
             finally:
                 for task in tasks:
                     task.cancel()
@@ -407,7 +447,14 @@ class SpeechToText:
                 try:
                     await asyncio.gather(*tasks, return_exceptions=True)
                 finally:
-                    self.audio_capture.stop()
-                    if nova_ws is not None:
-                        await nova_ws.close()
-                    logger.info("Speech-to-text stopped")
+                    try:
+                        self.audio_capture.stop()
+                    except Exception as exc:
+                        raise RuntimeError("Audio device did not release cleanly; restart the session.") from exc
+                    finally:
+                        if nova_ws is not None:
+                            try:
+                                await nova_ws.close()
+                            except Exception:
+                                logger.warning("Secondary socket close failed")
+                        logger.info("Speech-to-text stopped")

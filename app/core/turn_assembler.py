@@ -11,8 +11,10 @@ import re
 import time
 from dataclasses import dataclass, replace
 
-SOFT_WAIT = 0.45
-HARD_WAIT = 2.5
+from app.runtime_settings import SETTINGS
+
+SOFT_WAIT = SETTINGS.continuation_soft_ms / 1000
+HARD_WAIT = SETTINGS.continuation_hard_ms / 1000
 MAX_FRAGMENTS = 3
 MAX_CHARS = 4000
 

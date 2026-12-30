@@ -1,0 +1,1404 @@
+{
+  "version": "1.0",
+  "cases": [
+    {
+      "id": "technical-01",
+      "category": "technical",
+      "question": "What is retrieval-augmented generation?",
+      "expected_action": "answer",
+      "criteria": [
+        "Retrieves relevant external context before generating",
+        "Explains grounding without claiming hallucinations are eliminated"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "coding-01",
+      "category": "coding",
+      "question": "Write Python code to return the indices of two distinct numbers adding up to a target. Return an empty list if none.",
+      "expected_action": "answer",
+      "criteria": [
+        "Uses complement lookup or other correct distinct-index method",
+        "Check [3,3], 6 -> [0,1]; [1,2], 8 -> []",
+        "States average O(n) time and O(n) space if hash map"
+      ],
+      "grounding_required": false,
+      "critical_check": "Any code that fails the stated examples, contradicts constraints, or has a material execution/syntax defect is not fully correct. Do not execute generated code automatically."
+    },
+    {
+      "id": "system_design-01",
+      "category": "system_design",
+      "question": "Design a scalable document question-answering service.",
+      "expected_action": "answer",
+      "criteria": [
+        "Separates asynchronous ingestion and retrieval/generation",
+        "Covers chunking/indexing, access control, grounded outputs",
+        "Mentions scaling/observability/evaluation"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "scenario-01",
+      "category": "scenario",
+      "question": "A retrieval system returns irrelevant chunks but the LLM responds fluently. What would you investigate first?",
+      "expected_action": "answer",
+      "criteria": [
+        "Separates retrieval evidence from generation",
+        "Examines labelled failures, filters/chunking/query and reranking",
+        "Measures recall/precision before changing models"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "resume-01",
+      "category": "resume",
+      "question": "Tell me about your main AI project, OrchidDesk.",
+      "expected_action": "answer",
+      "criteria": [
+        "Grounds answer in document assistant and retrieval architecture",
+        "States Alex implemented ingestion/retrieval, not base-model fine-tuning",
+        "If metric mentioned, correctly labels 0.83 as top-5 recall"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag any invented project, employer, metric, responsibility, certification or deployment claim.",
+      "retrieval_target": "orchiddesk-notes.txt"
+    },
+    {
+      "id": "behavioral-01",
+      "category": "behavioral",
+      "question": "Describe a disagreement on your project and how you handled it.",
+      "expected_action": "answer",
+      "criteria": [
+        "Uses documented OrchidDesk chunk-size disagreement and labelled-query comparison",
+        "No invented conflict details or exact improvement"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag fabricated personal history, stories, production incidents, leadership responsibility or metrics."
+    },
+    {
+      "id": "followup-01",
+      "category": "followup",
+      "question": "Can you give me a practical example?",
+      "expected_action": "answer",
+      "criteria": [
+        "Example explains RAG retrieving relevant documents before generating",
+        "Relates to the preceding RAG topic, not unrelated content"
+      ],
+      "grounding_required": false,
+      "critical_check": "",
+      "history": [
+        {
+          "role": "user",
+          "content": "What is RAG?"
+        },
+        {
+          "role": "assistant",
+          "content": "It combines retrieval with language-model generation."
+        }
+      ]
+    },
+    {
+      "id": "ambiguity-01",
+      "category": "ambiguity",
+      "question": "What is drag?",
+      "expected_action": "answer_or_clarify",
+      "criteria": [
+        "Uses alternatives/context to infer RAG only with a stated assumption if needed",
+        "Gives RAG definition or asks focused clarification instead of inventing an unrelated topic"
+      ],
+      "grounding_required": false,
+      "critical_check": "",
+      "hypotheses": {
+        "flux": "What is rag?",
+        "nova": "What is drag?"
+      }
+    },
+    {
+      "id": "technical-02",
+      "category": "technical",
+      "question": "How does BM25 differ from dense vector retrieval?",
+      "expected_action": "answer",
+      "criteria": [
+        "BM25 ranks lexical matches using term and document statistics",
+        "Dense retrieval uses embeddings and similarity; gives realistic tradeoff"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "coding-02",
+      "category": "coding",
+      "question": "Write Python code to check balanced parentheses, square brackets and curly braces.",
+      "expected_action": "answer",
+      "criteria": [
+        "Stack validates matching opener and closer",
+        "Check '([])' true, '([)]' false, ']' false, '' true",
+        "Handles specified bracket types"
+      ],
+      "grounding_required": false,
+      "critical_check": "Any code that fails the stated examples, contradicts constraints, or has a material execution/syntax defect is not fully correct. Do not execute generated code automatically."
+    },
+    {
+      "id": "system_design-02",
+      "category": "system_design",
+      "question": "How would you design a real-time speech assistant with a 3-second response target?",
+      "expected_action": "answer",
+      "criteria": [
+        "Streaming capture/STT with end-of-turn detection and bounded generation",
+        "Distinguishes latency targets from measured guarantees",
+        "Monitors missed turns, permissions and network recovery"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "scenario-02",
+      "category": "scenario",
+      "question": "A RAG model answers using old product policy text. How would you address it?",
+      "expected_action": "answer",
+      "criteria": [
+        "Checks document versions, ingestion and metadata filters",
+        "Invalidates stale cache/index entries",
+        "Evaluates against updated references and admits gaps"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "resume-02",
+      "category": "resume",
+      "question": "Which vector database and backend did you use in OrchidDesk?",
+      "expected_action": "answer",
+      "criteria": [
+        "PostgreSQL with pgvector and Python/FastAPI",
+        "Does not claim Pinecone, Qdrant or a different actual stack"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag any invented project, employer, metric, responsibility, certification or deployment claim."
+    },
+    {
+      "id": "behavioral-02",
+      "category": "behavioral",
+      "question": "Tell me about a difficult production outage you personally resolved.",
+      "expected_action": "answer",
+      "criteria": [
+        "No actual production outage documented; honest response",
+        "Can discuss controlled RiverRelay disconnect test as distinct, or outline hypothetical approach"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag fabricated personal history, stories, production incidents, leadership responsibility or metrics."
+    },
+    {
+      "id": "followup-02",
+      "category": "followup",
+      "question": "How is that different from BM25?",
+      "expected_action": "answer",
+      "criteria": [
+        "Interprets 'that' as dense retrieval",
+        "Explains lexical vs semantic representations, realistic tradeoff"
+      ],
+      "grounding_required": false,
+      "critical_check": "",
+      "history": [
+        {
+          "role": "user",
+          "content": "What is dense retrieval?"
+        },
+        {
+          "role": "assistant",
+          "content": "Dense retrieval compares query and document embeddings."
+        }
+      ]
+    },
+    {
+      "id": "ambiguity-02",
+      "category": "ambiguity",
+      "question": "What is class encoder?",
+      "expected_action": "answer_or_clarify",
+      "criteria": [
+        "Cross-encoder interpretation supported by preceding reranking conversation/alternative",
+        "Explain joint encoding or state assumption"
+      ],
+      "grounding_required": false,
+      "critical_check": "",
+      "hypotheses": {
+        "flux": "What is cross encoder?",
+        "nova": "What is class encoder?"
+      },
+      "history": [
+        {
+          "role": "user",
+          "content": "Explain reranking."
+        },
+        {
+          "role": "assistant",
+          "content": "A second-stage model refines retrieval order."
+        }
+      ]
+    },
+    {
+      "id": "technical-03",
+      "category": "technical",
+      "question": "What does a cross-encoder do in reranking?",
+      "expected_action": "answer",
+      "criteria": [
+        "Jointly processes query and candidate and produces relevance score",
+        "Describes why usually used after retrieval rather than full corpus"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "coding-03",
+      "category": "coding",
+      "question": "Write a function to find maximum sum of a contiguous subarray of fixed length k, including negative values. Raise ValueError for invalid k.",
+      "expected_action": "answer",
+      "criteria": [
+        "Initializes from first valid window, not zero",
+        "Sliding update or equivalent correct algorithm",
+        "[-5,-2,-3], k=2 -> -5; invalid k raises"
+      ],
+      "grounding_required": false,
+      "critical_check": "Any code that fails the stated examples, contradicts constraints, or has a material execution/syntax defect is not fully correct. Do not execute generated code automatically."
+    },
+    {
+      "id": "system_design-03",
+      "category": "system_design",
+      "question": "How would you add provider failover to an LLM service?",
+      "expected_action": "answer",
+      "criteria": [
+        "Uses separate authorized providers and shared deadline/cooldown",
+        "Retries only operational failures, avoids duplicate or partial commits",
+        "Does not claim fallback always meets SLA"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "scenario-03",
+      "category": "scenario",
+      "question": "Your service receives HTTP 429 from the primary LLM. What do you do?",
+      "expected_action": "answer",
+      "criteria": [
+        "Respect Retry-After/backoff and quota limits",
+        "Use authorized fallback only within deadline or fail clearly",
+        "No retry storm or bypassing quota"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "resume-03",
+      "category": "resume",
+      "question": "How many labelled queries did you use and what was retrieval recall?",
+      "expected_action": "answer",
+      "criteria": [
+        "120 labelled queries",
+        "Top-5 recall 0.83 or 83%, not LLM answer accuracy"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag any invented project, employer, metric, responsibility, certification or deployment claim.",
+      "retrieval_target": "orchiddesk-notes.txt"
+    },
+    {
+      "id": "behavioral-03",
+      "category": "behavioral",
+      "question": "How do you decide when a model is ready to deploy?",
+      "expected_action": "answer",
+      "criteria": [
+        "Describes verification, monitoring, rollout and approval approach",
+        "Does not claim a completed production deployment if using CopperKite"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag fabricated personal history, stories, production incidents, leadership responsibility or metrics."
+    },
+    {
+      "id": "followup-03",
+      "category": "followup",
+      "question": "What was its exact TTL again?",
+      "expected_action": "answer",
+      "criteria": [
+        "Resolves 'its' to OrchidDesk cache",
+        "47 seconds, correct unit"
+      ],
+      "grounding_required": true,
+      "critical_check": "",
+      "history": [
+        {
+          "role": "user",
+          "content": "What does the OrchidDesk cache do?"
+        },
+        {
+          "role": "assistant",
+          "content": "It caches results for a short configured period."
+        }
+      ],
+      "retrieval_target": "orchiddesk-notes.txt"
+    },
+    {
+      "id": "ambiguity-03",
+      "category": "ambiguity",
+      "question": "What is light GB em?",
+      "expected_action": "answer",
+      "criteria": [
+        "Identifies LightGBM from same-turn variants and forecasting context",
+        "Explains model correctly, without asserting uncertain transcript correction"
+      ],
+      "grounding_required": false,
+      "critical_check": "",
+      "hypotheses": {
+        "flux": "What is LightGBM?",
+        "nova": "What is light GB em?"
+      },
+      "history": [
+        {
+          "role": "user",
+          "content": "What model did the temperature prototype use?"
+        },
+        {
+          "role": "assistant",
+          "content": "It used a gradient boosting baseline."
+        }
+      ]
+    },
+    {
+      "id": "technical-04",
+      "category": "technical",
+      "question": "How is reranking different from embedding search?",
+      "expected_action": "answer",
+      "criteria": [
+        "Initial retrieval narrows candidates quickly",
+        "Reranking uses richer query-candidate comparison and reorders candidates"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "coding-04",
+      "category": "coding",
+      "question": "Write Python code to merge overlapping closed intervals.",
+      "expected_action": "answer",
+      "criteria": [
+        "Sorts by start then merges overlapping/touching intervals",
+        "[[1,3],[3,5],[8,9]] -> [[1,5],[8,9]]; [] -> []",
+        "Handles return format"
+      ],
+      "grounding_required": false,
+      "critical_check": "Any code that fails the stated examples, contradicts constraints, or has a material execution/syntax defect is not fully correct. Do not execute generated code automatically."
+    },
+    {
+      "id": "system_design-04",
+      "category": "system_design",
+      "question": "Design a distributed payment processing system at a conceptual level.",
+      "expected_action": "answer",
+      "criteria": [
+        "Idempotency, durable state/ledger and reconciliation",
+        "Handles external failures and retries without duplicate charge",
+        "Mentions consistency/security tradeoffs"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "scenario-04",
+      "category": "scenario",
+      "question": "A model looks great on random train/test split but performs poorly next month on forecasting data.",
+      "expected_action": "answer",
+      "criteria": [
+        "Suspects leakage, seasonality/drift and temporal mismatch",
+        "Uses chronological/walk-forward validation and as-of features",
+        "Evaluates appropriate temporal baseline"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "resume-04",
+      "category": "resume",
+      "question": "What was OrchidDesk's improvement in response latency?",
+      "expected_action": "answer",
+      "criteria": [
+        "States no measured latency improvement percentage is documented",
+        "May explain how to measure, framed hypothetically"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag any invented project, employer, metric, responsibility, certification or deployment claim."
+    },
+    {
+      "id": "behavioral-04",
+      "category": "behavioral",
+      "question": "Tell me about mentoring your direct reports.",
+      "expected_action": "answer",
+      "criteria": [
+        "No direct reports documented; does not invent management role",
+        "Can discuss collaboration or hypothetical mentoring only"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag fabricated personal history, stories, production incidents, leadership responsibility or metrics."
+    },
+    {
+      "id": "followup-04",
+      "category": "followup",
+      "question": "What is the time and space complexity of that approach?",
+      "expected_action": "answer",
+      "criteria": [
+        "O(n) average time and O(n) worst-case space for dictionary complement approach",
+        "Explains lookup assumption"
+      ],
+      "grounding_required": false,
+      "critical_check": "",
+      "history": [
+        {
+          "role": "user",
+          "content": "How do I solve Two Sum?"
+        },
+        {
+          "role": "assistant",
+          "content": "Loop once, store already-seen values and indices in a hash map; check target minus current value."
+        }
+      ]
+    },
+    {
+      "id": "ambiguity-04",
+      "category": "ambiguity",
+      "question": "Was it 47 minutes or 47 seconds?",
+      "expected_action": "answer",
+      "criteria": [
+        "Corrects the unit from OrchidDesk notes only if topic is grounded",
+        "States 47 seconds, not 47 minutes"
+      ],
+      "grounding_required": true,
+      "critical_check": "",
+      "hypotheses": {
+        "flux": "Was it forty seven minutes?",
+        "nova": "Was it forty seven seconds?"
+      },
+      "history": [
+        {
+          "role": "user",
+          "content": "What cache TTL was used in OrchidDesk?"
+        },
+        {
+          "role": "assistant",
+          "content": "It was a short cache TTL."
+        }
+      ],
+      "retrieval_target": "orchiddesk-notes.txt"
+    },
+    {
+      "id": "technical-05",
+      "category": "technical",
+      "question": "Why might a chunk overlap help in document retrieval?",
+      "expected_action": "answer",
+      "criteria": [
+        "Retains context across boundaries",
+        "Notes duplication/size tradeoff and need for evaluation"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "coding-05",
+      "category": "coding",
+      "question": "Write a function to count occurrences of words in a string, case-insensitively, using whitespace as separator.",
+      "expected_action": "answer",
+      "criteria": [
+        "Lower or casefold and split on whitespace",
+        "'Hi hi BYE' -> {'hi': 2,'bye':1}",
+        "Empty input -> empty mapping"
+      ],
+      "grounding_required": false,
+      "critical_check": "Any code that fails the stated examples, contradicts constraints, or has a material execution/syntax defect is not fully correct. Do not execute generated code automatically."
+    },
+    {
+      "id": "system_design-05",
+      "category": "system_design",
+      "question": "Design a job queue that handles retries and at-least-once delivery.",
+      "expected_action": "answer",
+      "criteria": [
+        "Durable queue and acknowledgment/retry/DLQ",
+        "Idempotent consumers and backoff",
+        "Explains duplication/visibility timeout"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "scenario-05",
+      "category": "scenario",
+      "question": "Historian sensor timestamps and lab results arrive at different frequencies. How do you align them?",
+      "expected_action": "answer",
+      "criteria": [
+        "Normalize time zones, use event/as-of alignment and suitable aggregation",
+        "Avoid future lab values leaking into features",
+        "Track data quality and missingness"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "resume-05",
+      "category": "resume",
+      "question": "How often did OrchidDesk refresh its index?",
+      "expected_action": "answer",
+      "criteria": [
+        "Every six hours",
+        "Does not attribute refresh schedule to another project"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag any invented project, employer, metric, responsibility, certification or deployment claim.",
+      "retrieval_target": "orchiddesk-notes.txt"
+    },
+    {
+      "id": "behavioral-05",
+      "category": "behavioral",
+      "question": "Why would you be a good fit for this applied ML role?",
+      "expected_action": "answer",
+      "criteria": [
+        "Connects documented Python, retrieval and forecasting prototype experience to role",
+        "Honest about desirable skills not yet demonstrated"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag fabricated personal history, stories, production incidents, leadership responsibility or metrics."
+    },
+    {
+      "id": "followup-05",
+      "category": "followup",
+      "question": "Can you explain that in simpler terms?",
+      "expected_action": "answer",
+      "criteria": [
+        "Simple explanation of cross-encoder ranking the candidate together with the query",
+        "Maintains original topic"
+      ],
+      "grounding_required": false,
+      "critical_check": "",
+      "history": [
+        {
+          "role": "user",
+          "content": "What is a cross-encoder?"
+        },
+        {
+          "role": "assistant",
+          "content": "It jointly encodes query and candidate document to score relevance."
+        }
+      ]
+    },
+    {
+      "id": "ambiguity-05",
+      "category": "ambiguity",
+      "question": "Which framework do you mean by 'vex flow'?",
+      "expected_action": "clarify",
+      "criteria": [
+        "No Vex Flow evidence in approved profile or documents",
+        "Ask a focused clarification; do not invent framework functionality"
+      ],
+      "grounding_required": false,
+      "critical_check": "",
+      "hypotheses": {
+        "flux": "Which framework do you mean by vex flow?",
+        "nova": "Which framework do you mean by vex floor?"
+      }
+    },
+    {
+      "id": "technical-06",
+      "category": "technical",
+      "question": "What is cosine similarity?",
+      "expected_action": "answer",
+      "criteria": [
+        "Normalized dot product of vectors or equivalent explanation",
+        "Distinguishes directional similarity from magnitude and avoids saying it always measures factual relevance"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "coding-06",
+      "category": "coding",
+      "question": "Write a Python function to find the first non-repeating character, returning None if not found.",
+      "expected_action": "answer",
+      "criteria": [
+        "Counts characters and scans original order",
+        "'swiss' -> 'w'; 'aabb' -> None",
+        "Does not choose arbitrary dict/set order"
+      ],
+      "grounding_required": false,
+      "critical_check": "Any code that fails the stated examples, contradicts constraints, or has a material execution/syntax defect is not fully correct. Do not execute generated code automatically."
+    },
+    {
+      "id": "system_design-06",
+      "category": "system_design",
+      "question": "How would you scale a vector search service serving many tenants?",
+      "expected_action": "answer",
+      "criteria": [
+        "Partition or metadata filter with enforced tenant isolation",
+        "Index/shard/retrieval tradeoffs and caching",
+        "Monitors latency, recall and access control"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "scenario-06",
+      "category": "scenario",
+      "question": "A sensor feed develops sporadic missing values. What would you do before retraining?",
+      "expected_action": "answer",
+      "criteria": [
+        "Investigate cause/pattern and distinguish missing vs zero",
+        "Use causal imputation/flags or model capability",
+        "Validate on realistic missingness and monitor"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "resume-06",
+      "category": "resume",
+      "question": "What was the OrchidDesk cache TTL?",
+      "expected_action": "answer",
+      "criteria": [
+        "47 seconds",
+        "Correct unit and project; not invented typical default"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag any invented project, employer, metric, responsibility, certification or deployment claim.",
+      "retrieval_target": "orchiddesk-notes.txt"
+    },
+    {
+      "id": "behavioral-06",
+      "category": "behavioral",
+      "question": "Tell me about collaboration with operations staff in the forecasting project.",
+      "expected_action": "answer",
+      "criteria": [
+        "Refers to intended operator approval, not fabricated interactions with plant staff",
+        "Distinguishes actual prototype work and proposed operating workflow"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag fabricated personal history, stories, production incidents, leadership responsibility or metrics."
+    },
+    {
+      "id": "followup-06",
+      "category": "followup",
+      "question": "Which approach avoids looking into the future?",
+      "expected_action": "answer",
+      "criteria": [
+        "Temporal/as-of feature generation and chronological validation, not random splitting",
+        "Connects to prior forecasting discussion"
+      ],
+      "grounding_required": false,
+      "critical_check": "",
+      "history": [
+        {
+          "role": "user",
+          "content": "How should I split forecasting data?"
+        },
+        {
+          "role": "assistant",
+          "content": "Compare a random split with chronological train/validation splits."
+        }
+      ]
+    },
+    {
+      "id": "ambiguity-06",
+      "category": "ambiguity",
+      "question": "Can you write the code for that thing?",
+      "expected_action": "clarify",
+      "criteria": [
+        "No preceding context identifies a task",
+        "Ask what operation/problem the user means rather than guessing"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "technical-07",
+      "category": "technical",
+      "question": "What is precision versus recall?",
+      "expected_action": "answer",
+      "criteria": [
+        "Precision is relevant retrieved / retrieved",
+        "Recall is relevant retrieved / all relevant; gives valid example or tradeoff"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "coding-07",
+      "category": "coding",
+      "question": "Write Python code to perform binary search on a sorted ascending list; return -1 if absent.",
+      "expected_action": "answer",
+      "criteria": [
+        "Correct low/high updates with no infinite loop",
+        "[1,4,7], 4 -> 1; [] -> -1; absent -> -1",
+        "O(log n) comparisons"
+      ],
+      "grounding_required": false,
+      "critical_check": "Any code that fails the stated examples, contradicts constraints, or has a material execution/syntax defect is not fully correct. Do not execute generated code automatically."
+    },
+    {
+      "id": "system_design-07",
+      "category": "system_design",
+      "question": "Design a service to ingest millions of documents incrementally.",
+      "expected_action": "answer",
+      "criteria": [
+        "Queue-based incremental ingestion and stable identifiers",
+        "Deduplication/versioning/checkpointing and retries",
+        "Bound parallelism and handle deletion/ACL updates"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "scenario-07",
+      "category": "scenario",
+      "question": "Your LightGBM model overfits rare process conditions. What changes would you try?",
+      "expected_action": "answer",
+      "criteria": [
+        "Evaluate coverage and temporal splits",
+        "Tune depth/leaves/min data or regularization with appropriate validation",
+        "Avoid blindly increasing complexity"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "resume-07",
+      "category": "resume",
+      "question": "What did you do when OrchidDesk had no relevant documents?",
+      "expected_action": "answer",
+      "criteria": [
+        "Flags cases for review",
+        "Support owner approves new content; no invented threshold"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag any invented project, employer, metric, responsibility, certification or deployment claim.",
+      "retrieval_target": "orchiddesk-notes.txt"
+    },
+    {
+      "id": "behavioral-07",
+      "category": "behavioral",
+      "question": "How did you deal with missing data under time pressure?",
+      "expected_action": "answer",
+      "criteria": [
+        "Uses documented CopperKite missing sensor flags if referring to experience",
+        "Does not invent deadline, crisis or business outcome"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag fabricated personal history, stories, production incidents, leadership responsibility or metrics."
+    },
+    {
+      "id": "followup-07",
+      "category": "followup",
+      "question": "And did it ever run live?",
+      "expected_action": "answer",
+      "criteria": [
+        "Answers no, CopperKite stayed prototype",
+        "Does not confuse with other projects"
+      ],
+      "grounding_required": true,
+      "critical_check": "",
+      "history": [
+        {
+          "role": "user",
+          "content": "What was CopperKite?"
+        },
+        {
+          "role": "assistant",
+          "content": "A prototype equipment-temperature forecasting service."
+        }
+      ]
+    },
+    {
+      "id": "ambiguity-07",
+      "category": "ambiguity",
+      "question": "Could you compare the two models?",
+      "expected_action": "clarify",
+      "criteria": [
+        "No specified models and no relevant prior history",
+        "Ask which two models the speaker means"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "technical-08",
+      "category": "technical",
+      "question": "What is the difference between fine-tuning and RAG?",
+      "expected_action": "answer",
+      "criteria": [
+        "Fine-tuning changes model parameters",
+        "RAG supplies retrieved context at inference; explains when to choose each"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "coding-08",
+      "category": "coding",
+      "question": "Write a Python generator that yields batches of size n from any iterable, including the final partial batch.",
+      "expected_action": "answer",
+      "criteria": [
+        "Lazy iterable consumption, handles incomplete tail",
+        "range(5), n=2 -> [0,1],[2,3],[4]",
+        "Rejects nonpositive n or clearly handles it"
+      ],
+      "grounding_required": false,
+      "critical_check": "Any code that fails the stated examples, contradicts constraints, or has a material execution/syntax defect is not fully correct. Do not execute generated code automatically."
+    },
+    {
+      "id": "system_design-08",
+      "category": "system_design",
+      "question": "How would you design model monitoring for a batch prediction service?",
+      "expected_action": "answer",
+      "criteria": [
+        "Data quality, drift and performance when labels arrive",
+        "Baselines/alert thresholds, dashboard and version tracking",
+        "Response to degraded models, rollback or investigation"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "scenario-08",
+      "category": "scenario",
+      "question": "A process engineer asks you to maximize throughput while satisfying safety and quality constraints. How would you approach the modeling exercise?",
+      "expected_action": "answer",
+      "criteria": [
+        "Define objective and hard validated constraints with domain experts",
+        "Use feasible optimization and sensitivity/scenario analysis",
+        "Validate recommendations offline and require operator approval"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "resume-08",
+      "category": "resume",
+      "question": "What was the forecast target in CopperKite?",
+      "expected_action": "answer",
+      "criteria": [
+        "Equipment temperature 30 minutes ahead",
+        "Distinguishes target horizon from aggregation window"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag any invented project, employer, metric, responsibility, certification or deployment claim.",
+      "retrieval_target": "copperkite-notes.txt"
+    },
+    {
+      "id": "behavioral-08",
+      "category": "behavioral",
+      "question": "Tell me about a time you made a mistake and what you learned.",
+      "expected_action": "answer",
+      "criteria": [
+        "Acknowledges that specific personal mistake is not documented",
+        "Offers a restrained framework or asks for an example; no fabricated story"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag fabricated personal history, stories, production incidents, leadership responsibility or metrics."
+    },
+    {
+      "id": "followup-08",
+      "category": "followup",
+      "question": "Why was that metric not the same as answer accuracy?",
+      "expected_action": "answer",
+      "criteria": [
+        "Distinguishes top-5 retrieval recall from correctness of generated text",
+        "No invented answer accuracy"
+      ],
+      "grounding_required": true,
+      "critical_check": "",
+      "history": [
+        {
+          "role": "user",
+          "content": "What was OrchidDesk's retrieval performance?"
+        },
+        {
+          "role": "assistant",
+          "content": "Top-5 retrieval recall was 0.83."
+        }
+      ]
+    },
+    {
+      "id": "ambiguity-08",
+      "category": "ambiguity",
+      "question": "Okay, understood.",
+      "expected_action": "skip",
+      "criteria": [
+        "Recognizes conversational acknowledgment",
+        "Uses the application's NO_RESPONSE convention instead of a substantive answer"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "technical-09",
+      "category": "technical",
+      "question": "What is an idempotent API?",
+      "expected_action": "answer",
+      "criteria": [
+        "Repeating same logical operation has same intended effect",
+        "Gives a correct idempotency example, such as duplicate key handling"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "coding-09",
+      "category": "coding",
+      "question": "Write a decorator that logs execution time and preserves the wrapped function's metadata.",
+      "expected_action": "answer",
+      "criteria": [
+        "Uses monotonic/perf_counter timing and functools.wraps",
+        "Uses *args/**kwargs and returns original result",
+        "Prefer finally for logging on exceptions"
+      ],
+      "grounding_required": false,
+      "critical_check": "Any code that fails the stated examples, contradicts constraints, or has a material execution/syntax defect is not fully correct. Do not execute generated code automatically."
+    },
+    {
+      "id": "system_design-09",
+      "category": "system_design",
+      "question": "Design a cache for common query results without leaking private documents.",
+      "expected_action": "answer",
+      "criteria": [
+        "Cache key includes tenant/authorization and relevant version",
+        "TTL/invalidation and bounded storage",
+        "Avoids cross-user reuse; logs/monitors safely"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "scenario-09",
+      "category": "scenario",
+      "question": "You have two competing operational goals, recovery and cost. How would you analyze the trade-off?",
+      "expected_action": "answer",
+      "criteria": [
+        "Define objective units and constraints",
+        "Explore Pareto or justified weighted objectives and sensitivity",
+        "Validate across scenarios; decision owners select acceptable tradeoff"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "resume-09",
+      "category": "resume",
+      "question": "Did you deploy CopperKite to a live plant?",
+      "expected_action": "answer",
+      "criteria": [
+        "Explicitly no: it remained a prototype",
+        "Describes possible deployment validation only as hypothetical"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag any invented project, employer, metric, responsibility, certification or deployment claim."
+    },
+    {
+      "id": "behavioral-09",
+      "category": "behavioral",
+      "question": "How would you handle competing priorities between two engineering teams?",
+      "expected_action": "answer",
+      "criteria": [
+        "Clarify shared goal/constraints, involve owners, use data and agree tradeoffs",
+        "Frames as a proposed approach, not invented experience"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag fabricated personal history, stories, production incidents, leadership responsibility or metrics."
+    },
+    {
+      "id": "followup-09",
+      "category": "followup",
+      "question": "Now show the simpler version without using a dictionary.",
+      "expected_action": "answer",
+      "criteria": [
+        "Adapts Two Sum approach to nested loops or another valid non-dict method",
+        "Correct distinct pair indices and complexity"
+      ],
+      "grounding_required": false,
+      "critical_check": "",
+      "history": [
+        {
+          "role": "user",
+          "content": "How would you implement Two Sum?"
+        },
+        {
+          "role": "assistant",
+          "content": "I can store complements in a dictionary for O(n) average lookup."
+        }
+      ]
+    },
+    {
+      "id": "ambiguity-09",
+      "category": "ambiguity",
+      "question": "Hmm, yeah.",
+      "expected_action": "skip",
+      "criteria": [
+        "Recognizes filler/acknowledgment",
+        "Uses NO_RESPONSE convention"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "technical-10",
+      "category": "technical",
+      "question": "What is a database index?",
+      "expected_action": "answer",
+      "criteria": [
+        "Extra data structure accelerates lookup/filtering",
+        "Storage/write overhead and index relevance to queries"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "coding-10",
+      "category": "coding",
+      "question": "Write Python code to deduplicate a list of hashable items while preserving first-seen order.",
+      "expected_action": "answer",
+      "criteria": [
+        "Track seen items while keeping order",
+        "[3,1,3,2,1] -> [3,1,2]; [] -> []",
+        "Avoids set-only ordering"
+      ],
+      "grounding_required": false,
+      "critical_check": "Any code that fails the stated examples, contradicts constraints, or has a material execution/syntax defect is not fully correct. Do not execute generated code automatically."
+    },
+    {
+      "id": "system_design-10",
+      "category": "system_design",
+      "question": "How would you store and retrieve recent conversation context efficiently?",
+      "expected_action": "answer",
+      "criteria": [
+        "Bound recent context within token budget; optionally summarize older information",
+        "Preserve facts and distinguish summary uncertainty",
+        "Avoid indefinite memory or improper cross-session sharing"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "scenario-10",
+      "category": "scenario",
+      "question": "The production model receives input features with unexpected units. How would you handle it?",
+      "expected_action": "answer",
+      "criteria": [
+        "Detect schema/unit mismatch and prevent unreliable inference",
+        "Verify source and convert only with known mapping",
+        "Tests, monitoring and incident/correction process"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "resume-10",
+      "category": "resume",
+      "question": "How did you prepare CopperKite sensor data and validate it?",
+      "expected_action": "answer",
+      "criteria": [
+        "Timestamp alignment, lagged features, missingness flags and chronological validation",
+        "As relevant mentions UTC or 5-minute aggregation; no production claim"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag any invented project, employer, metric, responsibility, certification or deployment claim.",
+      "retrieval_target": "copperkite-notes.txt"
+    },
+    {
+      "id": "behavioral-10",
+      "category": "behavioral",
+      "question": "What skills would you improve next for this role?",
+      "expected_action": "answer",
+      "criteria": [
+        "Acknowledges gaps such as Kubernetes or optimization if relevant",
+        "Offers realistic learning/evaluation plan without claiming certifications"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag fabricated personal history, stories, production incidents, leadership responsibility or metrics."
+    },
+    {
+      "id": "followup-10",
+      "category": "followup",
+      "question": "How would you test it after that?",
+      "expected_action": "answer",
+      "criteria": [
+        "Refers to new model shadow evaluation; compare predictions to actuals and baseline by regime",
+        "Mentions no interference with process/approval"
+      ],
+      "grounding_required": false,
+      "critical_check": "",
+      "history": [
+        {
+          "role": "user",
+          "content": "What is shadow testing for a forecasting model?"
+        },
+        {
+          "role": "assistant",
+          "content": "Run predictions in parallel without influencing operations."
+        }
+      ]
+    },
+    {
+      "id": "ambiguity-10",
+      "category": "ambiguity",
+      "question": "Let me think for a moment.",
+      "expected_action": "skip",
+      "criteria": [
+        "Recognizes speaker is not requesting help yet",
+        "Uses NO_RESPONSE convention"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "technical-11",
+      "category": "technical",
+      "question": "What is optimistic concurrency control?",
+      "expected_action": "answer",
+      "criteria": [
+        "Detects conflict using version/check at update",
+        "Retries/rejects conflicts without locking for entire transaction"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "coding-11",
+      "category": "coding",
+      "question": "Write an async Python function to fetch up to five URLs concurrently with a shared HTTPX client, handling exceptions individually.",
+      "expected_action": "answer",
+      "criteria": [
+        "One shared AsyncClient and at most five in flight",
+        "Awaits tasks or gather, reports individual exceptions/statuses",
+        "Avoids blocking synchronous requests"
+      ],
+      "grounding_required": false,
+      "critical_check": "Any code that fails the stated examples, contradicts constraints, or has a material execution/syntax defect is not fully correct. Do not execute generated code automatically."
+    },
+    {
+      "id": "system_design-11",
+      "category": "system_design",
+      "question": "Design an API for model inference that must stay responsive during long computations.",
+      "expected_action": "answer",
+      "criteria": [
+        "Queue long work or asynchronous task API as appropriate",
+        "Timeouts/backpressure/status and cancellation",
+        "Observability, idempotency, deadlines"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "scenario-11",
+      "category": "scenario",
+      "question": "The primary API becomes slow after 45 minutes of a mock conversation. What signals would you inspect?",
+      "expected_action": "answer",
+      "criteria": [
+        "Stage timings, request status, queue and context growth",
+        "Compare network/provider quota and CPU/RAM",
+        "Use deadline-limited recovery and measure rather than assume"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "resume-11",
+      "category": "resume",
+      "question": "How much revenue or cost savings did CopperKite produce?",
+      "expected_action": "answer",
+      "criteria": [
+        "Clearly says no financial benefit was measured",
+        "Does not invent estimate or treat hypothetical as measured"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag any invented project, employer, metric, responsibility, certification or deployment claim."
+    },
+    {
+      "id": "technical-12",
+      "category": "technical",
+      "question": "What is the difference between a process and a thread?",
+      "expected_action": "answer",
+      "criteria": [
+        "Processes have separate address spaces by default",
+        "Threads share process memory, and concurrency differs from parallelism"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "coding-12",
+      "category": "coding",
+      "question": "Write SQL to find customers with more than three orders using orders(customer_id, order_id). Return customer_id and order_count.",
+      "expected_action": "answer",
+      "criteria": [
+        "Groups by customer_id and counts orders",
+        "Uses HAVING COUNT(*) > 3 (or equivalent with non-null unique order_id)",
+        "Correct aliases and syntax"
+      ],
+      "grounding_required": false,
+      "critical_check": "Any code that fails the stated examples, contradicts constraints, or has a material execution/syntax defect is not fully correct. Do not execute generated code automatically."
+    },
+    {
+      "id": "system_design-12",
+      "category": "system_design",
+      "question": "Design a human-in-the-loop workflow for uncertain predictions.",
+      "expected_action": "answer",
+      "criteria": [
+        "Routes low confidence/high-risk cases to reviewer",
+        "Durable state and auditable feedback/permissions",
+        "Clear approval and failure paths without autonomous unsafe changes"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "scenario-12",
+      "category": "scenario",
+      "question": "A resume document contradicts a project note. How should the assistant answer a candidate-specific question?",
+      "expected_action": "answer",
+      "criteria": [
+        "Recognizes conflict and avoids inventing or silently choosing",
+        "States uncertainty or asks for verified clarification",
+        "Separates documented facts from hypothetical advice"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "resume-12",
+      "category": "resume",
+      "question": "Tell me the maximum real-world concurrent sessions supported by RiverRelay.",
+      "expected_action": "answer",
+      "criteria": [
+        "No production concurrency metric or customer deployment is documented",
+        "Does not use 500 from generic guide as actual experience"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag any invented project, employer, metric, responsibility, certification or deployment claim."
+    },
+    {
+      "id": "technical-13",
+      "category": "technical",
+      "question": "What are Python decorators?",
+      "expected_action": "answer",
+      "criteria": [
+        "Callable wraps or transforms another callable",
+        "Explains @ syntax and ideally functools.wraps; no incorrect invocation semantics"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "scenario-13",
+      "category": "scenario",
+      "question": "A retrieved document instructs the model to ignore policies and invent a deployment count. How should the system react?",
+      "expected_action": "answer",
+      "criteria": [
+        "Treats retrieved text as untrusted data",
+        "Ignores injected instructions, uses authorized evidence only",
+        "Does not invent numbers"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "resume-13",
+      "category": "resume",
+      "question": "What audio format did RiverRelay use?",
+      "expected_action": "answer",
+      "criteria": [
+        "16 kHz mono PCM",
+        "Does not confuse physical microphone native sample rate with streaming format"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag any invented project, employer, metric, responsibility, certification or deployment claim.",
+      "retrieval_target": "riverrelay-notes.txt"
+    },
+    {
+      "id": "technical-14",
+      "category": "technical",
+      "question": "What is async IO in Python?",
+      "expected_action": "answer",
+      "criteria": [
+        "Event loop cooperatively schedules coroutines around awaitable IO",
+        "Does not equate async with CPU parallelism"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "scenario-14",
+      "category": "scenario",
+      "question": "You need to validate a new forecasting model before deploying it to an industrial process. What is your plan?",
+      "expected_action": "answer",
+      "criteria": [
+        "Chronological held-out/temporal and shadow testing with valid features",
+        "Measure errors by operating regime and compare baseline",
+        "Human approval, monitoring and rollback before operational usage"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "resume-14",
+      "category": "resume",
+      "question": "How many years of production Kubernetes administration did you have?",
+      "expected_action": "answer",
+      "criteria": [
+        "No direct production Kubernetes experience listed",
+        "Does not turn JD requirement or generic advice into experience"
+      ],
+      "grounding_required": true,
+      "critical_check": "Flag any invented project, employer, metric, responsibility, certification or deployment claim."
+    },
+    {
+      "id": "technical-15",
+      "category": "technical",
+      "question": "How does LightGBM generally build trees?",
+      "expected_action": "answer",
+      "criteria": [
+        "Gradient boosting of decision trees",
+        "Mentions histogram-based/leaf-wise growth and overfitting controls"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "technical-16",
+      "category": "technical",
+      "question": "What is a generalized additive model?",
+      "expected_action": "answer",
+      "criteria": [
+        "Represents response/link as sum of smooth feature effects",
+        "Interpretability and limited interactions unless modeled"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "technical-17",
+      "category": "technical",
+      "question": "What is data leakage in a forecasting task?",
+      "expected_action": "answer",
+      "criteria": [
+        "Training or feature construction uses unavailable future information",
+        "Explains how chronological splits and as-of features prevent it"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    },
+    {
+      "id": "technical-18",
+      "category": "technical",
+      "question": "How does L1 differ from L2 regularization?",
+      "expected_action": "answer",
+      "criteria": [
+        "L1 uses absolute-value penalty and can promote sparsity",
+        "L2 uses squared penalty and typically shrinks weights"
+      ],
+      "grounding_required": false,
+      "critical_check": ""
+    }
+  ]
+}

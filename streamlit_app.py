@@ -8,6 +8,7 @@ from html import escape
 import streamlit as st
 
 from app.core.live_session import LiveSession
+from app.core.llm_failover import groq_key_configured
 from app.core.document_loader import extract_document, MAX_FILE_BYTES
 from app.core.session_profile import SessionProfile, MAX_CONTEXT_CHARS
 from app.core.speech_vocabulary import suggest_terms, validate_terms, MAX_TERMS, MAX_TERM_BYTES
@@ -193,7 +194,7 @@ st.markdown(
         background: #e1f5ed;
         border-color: #bde6d7;
     }
-    .ca-status--starting, .ca-status--stopping {
+    .ca-status--starting, .ca-status--reconnecting, .ca-status--stopping {
         color: #83510a;
         background: #fff2d7;
         border-color: #f1dba9;
@@ -208,11 +209,12 @@ if "conversation_worker" not in st.session_state:
     st.session_state.conversation_worker = LiveSession()
 
 worker = st.session_state.conversation_worker
-ACTIVE = {"starting", "listening", "stopping"}
+ACTIVE = {"starting", "listening", "reconnecting", "stopping"}
 STATUS = {
     "idle": "Ready",
     "starting": "Connecting…",
     "listening": "Listening",
+    "reconnecting": "Reconnecting…",
     "stopping": "Stopping…",
     "stopped": "Stopped",
     "error": "Session error",
@@ -415,7 +417,7 @@ def vocabulary_setup(profile, index, active):
     state = st.session_state
     enabled = st.checkbox(
         "Use speech vocabulary hints", key="vocabulary_enabled", disabled=active,
-        help="Suggest recognition hints from the current reference documents. Review before sending to Deepgram.",
+        help="Suggest terms from the current reference documents without a fixed industry glossary. Review before sending to Deepgram.",
     )
     if not enabled:
         if not active and state.pop("_approved_vocab_signature", None) is not None:
@@ -434,7 +436,7 @@ def vocabulary_setup(profile, index, active):
     text = st.text_area(
         "Review terms sent to Deepgram (one per line)",
         key="vocabulary_text", height=150, max_chars=2000, disabled=active,
-        placeholder="Orchid AI Platform\nRedis\nLangGraph",
+        placeholder="One technical term or project name per line",
     )
     st.caption(f"Up to {MAX_TERMS} short terms, {MAX_TERM_BYTES} combined bytes. Remove private names and confidential terms.")
     try:
@@ -456,6 +458,15 @@ def show_transcript_details(turn):
     """Show recognition and retrieval diagnostics, not the answer itself."""
     st.text(turn["transcript"])
     st.caption(OUTCOME.get(turn["outcome"], turn["outcome"]))
+    if turn.get("llm_provider"):
+        provider_line = f"LLM: {turn['llm_provider']}"
+        if turn.get("llm_model"):
+            provider_line += f" · {turn['llm_model']}"
+        if turn.get("fallback_used"):
+            provider_line += f" · fallback ({turn.get('fallback_reason') or 'recovery'})"
+        st.caption(provider_line)
+    if turn.get("error_type") and turn.get("outcome") == "failed":
+        st.caption(f"Failure: {turn['error_type']}")
     if turn.get("latency_ms") is not None:
         st.caption(f"Response time: {turn['latency_ms'] / 1000:.2f} s (estimated)")
     elif turn.get("request_elapsed_ms") is not None:
@@ -479,6 +490,13 @@ def show_transcript_details(turn):
             if nova:
                 st.caption("Nova-3 / aligned")
                 st.text(nova)
+            candidates = turn.get("contextual_candidates") or []
+            if candidates:
+                st.caption("Possible terms (reviewed vocabulary; not verified corrections)")
+                for item in candidates:
+                    st.text(f"{item['term']} | Flux: {item['flux_span']} | Nova: {item['nova_span']}")
+                if turn.get("interpretation_ms") is not None:
+                    st.caption(f"Local matching: {turn['interpretation_ms']:.1f} ms")
 
 
 def answer_workspace(data):
@@ -548,9 +566,9 @@ def transcript_workspace(data):
     with st.form("typed_question", clear_on_submit=True, border=False):
         entered = st.text_area(
             "Ask or correct a question", height=90, max_chars=4000,
-            placeholder="Type a question…", disabled=status != "listening",
+            placeholder="Type a question…", disabled=status not in ("listening", "reconnecting"),
         )
-        if st.form_submit_button("Ask", disabled=status != "listening", use_container_width=True):
+        if st.form_submit_button("Ask", disabled=status not in ("listening", "reconnecting"), use_container_width=True):
             if not worker.submit_text(entered):
                 st.warning("Enter a question while listening.")
             else:
@@ -607,7 +625,7 @@ with st.sidebar:
     st.divider()
     st.caption(
         "Use only conversations you are authorized to process. Audio is sent to "
-        "Deepgram, along with approved vocabulary hints; transcripts, reference text and retrieved knowledge excerpts are sent to your configured LLM. "
+        "Deepgram, along with approved vocabulary hints; transcripts, reviewed contextual term suggestions, reference text and retrieved knowledge excerpts are sent to your configured LLM. "
         "Review uploads and remove confidential or personal details you do not "
         "want to share."
     )
@@ -625,6 +643,17 @@ with capture_controls:
         "I have permission to process this audio, reference text and approved speech hints.",
         key="conversation_consent", disabled=active_at_render,
     )
+    allow_groq = False
+    if groq_key_configured():
+        allow_groq = st.checkbox(
+            "Allow Groq fallback for this session",
+            key="groq_consent", disabled=active_at_render,
+            help="If Cerebras fails, Groq may receive the transcript, recent conversation, resume/JD, approved hints and retrieved passages. Use only permitted data.",
+        )
+        if allow_groq:
+            st.caption("Groq may receive the same approved text and retrieved excerpts as the primary LLM.")
+    else:
+        st.caption("Optional Groq fallback: set GROQ_API_KEY in .env and restart.")
     if audio_source == "system":
         st.caption(
             "Captures all audio on the default Windows output device, including "
@@ -652,7 +681,8 @@ with action_col:
         use_container_width=True,
         key="start_session",
     ):
-        if worker.start(profile, audio_source=audio_source, knowledge_index=knowledge_index, keyterms=vocabulary):
+        if worker.start(profile, audio_source=audio_source, knowledge_index=knowledge_index, keyterms=vocabulary,
+                        **({"allow_groq": True} if allow_groq else {})):
             st.session_state["review_turn"] = "latest"
         st.rerun()
 
@@ -678,7 +708,7 @@ def dashboard():
     if status == "error":
         st.error(status_text)
     else:
-        variant = status if status in {"listening", "starting", "stopping"} else "idle"
+        variant = status if status in ACTIVE else "idle"
         st.markdown(
             f'<span class="ca-status ca-status--{variant}" role="status">'
             f'<span class="ca-status-dot" aria-hidden="true"></span>'
@@ -704,6 +734,19 @@ def dashboard():
         answer_workspace(data)
     else:
         transcript_workspace(data)
+        health = data.get("health") or {}
+        if health:
+            seconds = int(health.get("session_seconds", 0))
+            hours, remaining = divmod(seconds, 3600)
+            minutes, seconds = divmod(remaining, 60)
+            st.caption(
+                f"Session {hours:d}:{minutes:02d}:{seconds:02d} · "
+                f"{health.get('answered_turns', 0)} answered · "
+                f"{health.get('failed_turns', 0)} failed · "
+                f"{health.get('recovered_connections', 0)} reconnections"
+                + (f" · {health.get('groq_answers', 0)}/{health.get('groq_attempts', 0)} Groq answers"
+                   if data.get("groq_authorized") or health.get("groq_attempts") else "")
+            )
         summary = data.get("summary") or {}
         measured = summary.get("answered_turns_measured", 0)
         if measured:

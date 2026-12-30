@@ -13,14 +13,16 @@ import threading
 from collections import Counter
 from dataclasses import dataclass
 
+from app.runtime_settings import SETTINGS
+
 MAX_DOCUMENTS = 8
 MAX_CORPUS_CHARS = 240_000
-CHUNK_CHARS = 1200
-OVERLAP_CHARS = 180
-TOP_K = 4
-MAX_REFERENCE_CHARS = 4500
-DENSE_WAIT_SECONDS = 0.20
-DENSE_THRESHOLD = 0.60  # heuristic, not a calibrated confidence score
+CHUNK_CHARS = SETTINGS.rag_chunk_chars
+OVERLAP_CHARS = SETTINGS.rag_overlap_chars
+TOP_K = SETTINGS.rag_top_k
+MAX_REFERENCE_CHARS = SETTINGS.rag_max_reference_chars
+DENSE_WAIT_SECONDS = SETTINGS.rag_dense_wait_ms / 1000
+DENSE_THRESHOLD = SETTINGS.rag_dense_threshold  # heuristic, not a calibrated confidence score
 
 RAG_INSTRUCTIONS = """
 Additional knowledge-base instructions:

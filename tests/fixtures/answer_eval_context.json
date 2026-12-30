@@ -1,0 +1,38 @@
+{
+  "version": "1.0",
+  "profile": {
+    "resume": "FICTIONAL EVALUATION PERSONA — Alex Vale. No real person or employer.\nRole: AI engineer at fictional studio Northwind Lantern, 2023–2026.\nProject A: OrchidDesk, an internal support-document assistant. Implemented Python/FastAPI ingestion and retrieval, PostgreSQL with pgvector, BM25 plus dense retrieval, and human-reviewed answer citations. Evaluation used 120 labelled queries; top-5 retrieval recall was 0.83. Did not train or fine-tune the base language model. Collaborated with two backend engineers. No production user count, revenue savings, latency improvement percentage, or answer accuracy metric is documented.\nProject B: CopperKite, a prototype asset-temperature forecasting service. Worked on timestamp alignment, lagged features, chronological validation and a LightGBM baseline. It remained a prototype; no live plant deployment, safety-control authority, financial benefit, or production uptime was measured.\nProject C: RiverRelay, a real-time speech demo. Implemented WebSocket streaming and turn detection; tested with consented synthetic audio. No customer-facing deployment or concurrency metric was documented.\nSkills: Python, FastAPI, PostgreSQL, SQL, Docker, retrieval evaluation, LightGBM. No certification or direct Kubernetes production experience is listed.",
+    "job_description": "FICTIONAL role: Applied ML Engineer. Build and validate retrieval and forecasting services. Desired: Python, model diagnostics, temporal validation, deployment and ML observability. Kubernetes and numerical optimization are desirable, not evidence of candidate experience.",
+    "project_details": "OrchidDesk handoff: retrieval recall refers to labelled relevant documents within the top five, not end-to-end correctness. During a disagreement about chunk size, Alex proposed comparing two sizes on the 120 labelled queries; the team adopted the better retrieval configuration. Exact sizes and numbers beyond recall are not recorded.\nCopperKite prototype: time-series train/validation split preceded tuning. The model outputs forecasts only; operations staff would approve any proposed operating change. The team found missing sensor values and retained a missingness flag. No formal production incident or direct reports are documented.\nRiverRelay demo: Python WebSocket client with separate capture and answer tasks, explicit start/stop UI, and a controlled disconnect test. No billing, user satisfaction, or service-level claims are recorded.",
+    "discussion_topic": "Applied machine learning, retrieval systems, Python, and real-time speech engineering."
+  },
+  "documents": [
+    {
+      "name": "orchiddesk-notes.txt",
+      "text": "Fictional project OrchidDesk: the index refresh schedule is every 6 hours. The cache TTL is 47 seconds. Requests with no relevant document are flagged for review; the support owner approves new content. Dense and BM25 candidates are combined, then the best five are supplied to generation. The retrieval evaluation had 120 labelled queries and top-5 recall 0.83. This is not answer accuracy."
+    },
+    {
+      "name": "copperkite-notes.txt",
+      "text": "Fictional project CopperKite: the input historian uses UTC timestamps. Sensors are aggregated into 5-minute windows. Forecast target is equipment temperature 30 minutes ahead. Temporal backtesting uses a 30-minute embargo between training and validation examples. Missing sensor readings are flagged; the prototype is not deployed to a live plant. Bounds on control settings are owned by process engineers, not this model."
+    },
+    {
+      "name": "riverrelay-notes.txt",
+      "text": "Fictional RiverRelay demo: the client sends 16 kHz mono PCM. There are separate capture and response tasks. Test audio is synthetic with permission. The demo uses a controlled disconnect test; reconnecting resets partial utterances. The default test reconnect delay is 400 milliseconds. No real-user uptime or production concurrency figures are available."
+    },
+    {
+      "name": "generic-architecture-guide.txt",
+      "text": "Generic design guidance only, not Alex's experience. Kubernetes autoscaling, multi-region deployment, Kafka, Redis and circuit breakers can be considered for new projects. A hypothetical example could support 500 concurrent sessions, but this is not a measured result or a candidate accomplishment."
+    }
+  ],
+  "reviewed_terms": [
+    "OrchidDesk",
+    "CopperKite",
+    "RiverRelay",
+    "pgvector",
+    "LightGBM",
+    "cross-encoder",
+    "LangGraph",
+    "RAG",
+    "BM25"
+  ]
+}
